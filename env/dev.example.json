@@ -1,0 +1,6 @@
+{
+  "APP_ENV": "development",
+  "SUPABASE_URL": "https://dcohohdkwnirkjfpgvfd.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_io0MeLpBD-oAxrzxGzEiDA_h_Syrij6",
+  "GOOGLE_MAPS_API_KEY": "REPLACE_WITH_ANDROID_MAPS_KEY"
+}
