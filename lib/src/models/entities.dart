@@ -1,10 +1,19 @@
+import 'dart:typed_data';
+
 enum StaffRole { officer, manager }
 
 enum LoanCurrency { usd, khr }
 
 enum RepaymentFrequency { daily, weekly, monthly }
 
-enum ApplicationStatus { draft, submitted, underReview, approved, rejected }
+enum ApplicationStatus {
+  draft,
+  submitted,
+  underReview,
+  approved,
+  rejected,
+  changesRequested,
+}
 
 enum InstallmentState {
   upcoming,
@@ -59,6 +68,9 @@ class StaffMemberEntity {
     this.jobTitle = '',
     this.startDate,
     this.notes = '',
+    this.avatarPath,
+    this.avatarUrl,
+    this.avatarBytes,
   });
 
   final String id;
@@ -77,6 +89,9 @@ class StaffMemberEntity {
   final String jobTitle;
   final DateTime? startDate;
   final String notes;
+  final String? avatarPath;
+  final String? avatarUrl;
+  final Uint8List? avatarBytes;
 }
 
 class CustomerEntity {
@@ -93,6 +108,7 @@ class CustomerEntity {
     required this.officerId,
     this.photoPath,
     this.photoUrl,
+    this.photoBytes,
   });
   final String id;
   final String fullName;
@@ -106,6 +122,7 @@ class CustomerEntity {
   final String officerId;
   final String? photoPath;
   final String? photoUrl;
+  final Uint8List? photoBytes;
 
   int ageOn(DateTime date) {
     var value = date.year - dateOfBirth.year;
@@ -169,6 +186,7 @@ class LoanApplicationEntity {
     required this.officerId,
     required this.createdAt,
     this.periodicRatePercent,
+    this.submittedAt,
     this.reviewedBy,
     this.reviewedAt,
     this.rejectionReason,
@@ -176,14 +194,15 @@ class LoanApplicationEntity {
   final String id;
   final String reference;
   final String customerId;
-  final String productId;
-  final double requestedPrincipal;
+  String productId;
+  double requestedPrincipal;
   final LoanCurrency currency;
-  final int term;
-  final double? periodicRatePercent;
+  int term;
+  double? periodicRatePercent;
   ApplicationStatus status;
   final String officerId;
   final DateTime createdAt;
+  DateTime? submittedAt;
   String? reviewedBy;
   DateTime? reviewedAt;
   String? rejectionReason;

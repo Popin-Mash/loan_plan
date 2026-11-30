@@ -8,6 +8,10 @@ import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/workflow.dart';
+import 'application_form_page.dart';
+import 'application_review_page.dart';
+import 'loan_products_page.dart';
 
 class ApplicationsPage extends GetView<HomeController> {
   const ApplicationsPage({super.key});
@@ -41,8 +45,9 @@ class ApplicationsPage extends GetView<HomeController> {
               96,
             ),
             children: [
-              PageHeading(
+              WorkflowHeader(
                 title: 'applications'.tr,
+                caption: 'Loans',
                 subtitle:
                     '${items.length} records • Review and disbursement workflow',
                 action: FilledButton.icon(
@@ -72,10 +77,22 @@ class ApplicationsPage extends GetView<HomeController> {
                       ),
                     ),
                   ),
+                  WorkflowButton(
+                    workflowText('Loan products', 'ផលិតផលឥណទាន'),
+                    onPressed: () =>
+                        Get.to<void>(() => const LoanProductsPage()),
+                  ),
+                  if (controller.auth.currentUser.value?.role ==
+                      StaffRole.manager)
+                    WorkflowButton(
+                      workflowText('Approval review', 'អនុម័តពាក្យស្នើសុំ'),
+                      onPressed: () => controller.selectedTab.value = 5,
+                    ),
                   SizedBox(
                     width: 280,
                     child: DropdownButtonFormField<ApplicationStatus?>(
                       initialValue: status.value,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Status'),
                       items: [
                         const DropdownMenuItem(
@@ -85,7 +102,7 @@ class ApplicationsPage extends GetView<HomeController> {
                         ...ApplicationStatus.values.map(
                           (item) => DropdownMenuItem(
                             value: item,
-                            child: Text(item.name),
+                            child: Text(applicationStatusText(item), overflow: TextOverflow.ellipsis),
                           ),
                         ),
                       ],
@@ -127,7 +144,7 @@ class ApplicationsPage extends GetView<HomeController> {
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
-          leading: customer == null
+          leading: customer == null || isManager
               ? const Icon(Icons.article_outlined)
               : CustomerPortrait(customer, size: 40),
           title: Text(
@@ -171,38 +188,53 @@ class ApplicationsPage extends GetView<HomeController> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (app.status == ApplicationStatus.draft)
+                if (customer != null &&
+                    app.officerId == controller.auth.currentUser.value?.id &&
+                    app.currency == LoanCurrency.khr &&
+                    (app.status == ApplicationStatus.draft ||
+                        app.status == ApplicationStatus.changesRequested))
                   OutlinedButton.icon(
-                    onPressed: () => controller.submit(app),
-                    icon: const Icon(Icons.send),
-                    label: const Text('Submit'),
+                    onPressed: () => Get.to<void>(
+                      () => ApplicationFormPage(
+                        existingCustomer: customer,
+                        guided: true,
+                        draft: app,
+                      ),
+                    ),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(
+                      workflowText('Continue application', 'បន្តពាក្យព្រាង'),
+                    ),
                   ),
                 if (isManager &&
                     (app.status == ApplicationStatus.submitted ||
                         app.status == ApplicationStatus.underReview)) ...[
                   FilledButton.icon(
-                    onPressed: () => controller.review(app, true),
+                    onPressed: () => controller.selectedTab.value = 5,
                     icon: const Icon(Icons.check),
-                    label: const Text('Approve'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => controller.review(app, false),
-                    icon: const Icon(Icons.close),
-                    label: const Text('Reject'),
+                    label: Text(
+                      workflowText('Open review queue', 'បើកបញ្ជីពិនិត្យ'),
+                    ),
                   ),
                 ],
                 if (isManager &&
                     app.status == ApplicationStatus.approved &&
                     loan == null)
                   FilledButton.icon(
-                    onPressed: () async {
-                      final created = await controller.disburse(app);
-                      if (created != null) {
-                        Get.toNamed(AppRoutes.loanDetail, arguments: created);
-                      }
-                    },
+                    onPressed: () =>
+                        Get.to<void>(() => DisbursementPage(application: app)),
                     icon: const Icon(Icons.account_balance_wallet),
                     label: const Text('Record disbursement'),
+                  ),
+                if (app.status == ApplicationStatus.rejected ||
+                    app.status == ApplicationStatus.changesRequested)
+                  OutlinedButton(
+                    onPressed: () => Get.to<void>(
+                      () => ApplicationDecisionPage(application: app),
+                    ),
+                    child: Text(
+                      workflowText('View decision', 'មើលសេចក្តីសម្រេច'),
+                    ),
                   ),
                 if (loan != null)
                   OutlinedButton.icon(
@@ -223,7 +255,8 @@ class ApplicationsPage extends GetView<HomeController> {
     ApplicationStatus.approved => AppColors.success,
     ApplicationStatus.rejected => AppColors.danger,
     ApplicationStatus.submitted ||
-    ApplicationStatus.underReview => AppColors.warning,
+    ApplicationStatus.underReview ||
+    ApplicationStatus.changesRequested => AppColors.warning,
     _ => AppColors.muted,
   };
 }

@@ -84,6 +84,7 @@ class DemoStaffRepository implements StaffRepository {
         jobTitle: member.jobTitle.trim(),
         startDate: member.startDate,
         notes: member.notes.trim(),
+        avatarBytes: member.avatarBytes,
       ),
     );
   }
@@ -117,6 +118,9 @@ class DemoStaffRepository implements StaffRepository {
       jobTitle: changes.jobTitle.trim(),
       startDate: changes.startDate,
       notes: changes.notes.trim(),
+      avatarBytes: changes.removeAvatar
+          ? null
+          : changes.avatarBytes ?? old.avatarBytes,
     );
   }
 

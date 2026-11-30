@@ -33,11 +33,13 @@ abstract final class AppRoutes {
       name: applicationForm,
       page: () => ApplicationFormPage(
         existingCustomer: Get.arguments as CustomerEntity?,
+        guided: Get.arguments == null,
       ),
     ),
     GetPage(
       name: borrowerForm,
-      page: () => const ApplicationFormPage(startWithNewCustomer: true),
+      page: () =>
+          const ApplicationFormPage(startWithNewCustomer: true, guided: true),
     ),
     GetPage(
       name: customerLoanHistory,

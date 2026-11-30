@@ -187,7 +187,7 @@ Deno.serve(async (request) => {
     if (!employeeId) return json({ error: "Employee id is required" }, 400);
     const { data: target, error: targetError } = await admin
       .from("staff_profiles")
-      .select("id, email")
+      .select("id, email, avatar_path")
       .eq("id", employeeId)
       .maybeSingle();
     if (targetError) throw targetError;
@@ -305,6 +305,11 @@ Deno.serve(async (request) => {
         employeeId,
       );
       if (deleteError) throw deleteError;
+      if (target.avatar_path) {
+        await admin.storage.from("staff-avatars").remove([
+          target.avatar_path,
+        ]);
+      }
       return json({ employeeId, deleted: true });
     }
 

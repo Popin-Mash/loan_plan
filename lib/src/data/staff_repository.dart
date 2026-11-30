@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/entities.dart';
 
 class NewStaffMember {
@@ -15,6 +17,8 @@ class NewStaffMember {
     this.startDate,
     this.notes = '',
     this.isActive = true,
+    this.avatarBytes,
+    this.avatarExtension = 'jpg',
   });
 
   final String fullName;
@@ -30,6 +34,8 @@ class NewStaffMember {
   final DateTime? startDate;
   final String notes;
   final bool isActive;
+  final Uint8List? avatarBytes;
+  final String avatarExtension;
 }
 
 class StaffMemberChanges {
@@ -47,6 +53,9 @@ class StaffMemberChanges {
     this.jobTitle = '',
     this.startDate,
     this.notes = '',
+    this.avatarBytes,
+    this.avatarExtension = 'jpg',
+    this.removeAvatar = false,
   });
 
   final String fullName;
@@ -62,6 +71,9 @@ class StaffMemberChanges {
   final String jobTitle;
   final DateTime? startDate;
   final String notes;
+  final Uint8List? avatarBytes;
+  final String avatarExtension;
+  final bool removeAvatar;
 }
 
 abstract class StaffRepository {

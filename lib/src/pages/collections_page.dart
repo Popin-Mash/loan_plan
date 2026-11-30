@@ -1,340 +1,383 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:intl/intl.dart';
 
 import '../controllers/home_controller.dart';
 import '../models/entities.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/workflow.dart';
+import 'payment_workflow_page.dart';
 
-class CollectionsPage extends GetView<HomeController> {
+typedef _Entry = (LoanEntity, LoanInstallmentEntity, CustomerEntity);
+
+class CollectionsPage extends StatefulWidget {
   const CollectionsPage({super.key});
 
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
-    initialIndex: 1,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-            MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-            MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-            16,
-          ),
-          child: Obx(
-            () => PageHeading(
-              title: 'collections'.tr,
-              subtitle: controller.auth.currentUser.value?.name ?? 'staff'.tr,
-            ),
-          ),
-        ),
-        Container(
-          margin: EdgeInsets.symmetric(
-            horizontal: MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-          ),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const _CollectionTabs(),
-        ),
-        const SizedBox(height: 4),
-        Expanded(
-          child: Obx(() {
-            final now = DateTime.now();
-            final entries = <(LoanEntity, LoanInstallmentEntity)>[
-              for (final loan in controller.loans)
-                for (final installment in loan.installments)
-                  (loan, installment),
-            ];
-            final due = entries
-                .where(
-                  (e) =>
-                      e.$2.stateOn(now) == InstallmentState.dueToday ||
-                      (e.$2.stateOn(now) == InstallmentState.partial &&
-                          _sameDay(e.$2.dueDate, now)),
-                )
-                .toList();
-            final overdue = entries
-                .where(
-                  (e) =>
-                      (e.$2.stateOn(now) == InstallmentState.overdue ||
-                          e.$2.stateOn(now) == InstallmentState.partial) &&
-                      e.$2.dueDate.isBefore(
-                        DateTime(now.year, now.month, now.day),
-                      ),
-                )
-                .toList();
-            final paid = entries
-                .where(
-                  (e) =>
-                      e.$2.fullyPaidAt != null &&
-                      _sameDay(e.$2.fullyPaidAt!, now),
-                )
-                .toList();
-            overdue.sort((a, b) => a.$2.dueDate.compareTo(b.$2.dueDate));
-            final customers = {
-              for (final item in controller.customers) item.id: item,
-            };
-            final staff = controller.auth.currentUser.value;
-            return AsyncBody(
-              loading: controller.loading.value && entries.isEmpty,
-              error: controller.error.value,
-              onRetry: controller.load,
-              child: TabBarView(
-                children: [
-                  _list(context, due, customers, staff, now, 'due_today'),
-                  _list(context, overdue, customers, staff, now, 'overdue'),
-                  _list(context, paid, customers, staff, now, 'paid_today'),
-                ],
+  State<CollectionsPage> createState() => _CollectionsPageState();
+}
+
+class _CollectionsPageState extends State<CollectionsPage> {
+  final _home = Get.find<HomeController>();
+  int _tab = 1;
+  String? _selectedId;
+  bool _descending = false;
+  String _query = '';
+  static const _labels = ['due_today', 'overdue', 'paid_today'];
+  static const _captions = [
+    'Due today collections',
+    'Overdue collections',
+    'Paid collections',
+  ];
+
+  void _selectTab(int tab) => setState(() {
+    _tab = tab;
+    _selectedId = null;
+  });
+
+  @override
+  Widget build(BuildContext context) => Obx(() {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final staff = _home.auth.currentUser.value;
+    final customers = {
+      for (final customer in _home.customers) customer.id: customer,
+    };
+    final entries = List.generate(3, (_) => <_Entry>[]);
+    final query = _query.toLowerCase();
+    for (final loan in _home.loans) {
+      final customer = customers[loan.customerId];
+      if (customer == null ||
+          !'${customer.fullName} ${loan.reference} ${portfolioPhone(customer, staff)}'
+              .toLowerCase()
+              .contains(query))
+        continue;
+      for (final item in loan.installments) {
+        final due = DateUtils.dateOnly(item.dueDate);
+        final tab = item.isPaid
+            ? (DateUtils.isSameDay(item.fullyPaidAt, today) ? 2 : null)
+            : due.isBefore(today)
+            ? 1
+            : (due == today ? 0 : null);
+        if (tab != null) entries[tab].add((loan, item, customer));
+      }
+    }
+    for (final group in entries) {
+      group.sort(
+        (a, b) => _descending
+            ? b.$3.fullName.compareTo(a.$3.fullName)
+            : a.$2.dueDate.compareTo(b.$2.dueDate),
+      );
+    }
+    final items = entries[_tab];
+    final selected =
+        items.firstWhereOrNull((entry) => entry.$2.id == _selectedId) ??
+        items.firstOrNull;
+    final wide = workflowDesktop(context);
+    return AsyncBody(
+      loading: _home.loading.value && _home.loans.isEmpty,
+      error: _home.error.value,
+      onRetry: _home.load,
+      child: RefreshIndicator(
+        onRefresh: _home.load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(wide ? 32 : 16, 16, wide ? 32 : 16, 32),
+          children: [
+            WorkflowHeader(title: 'collections'.tr, caption: _captions[_tab]),
+            const SizedBox(height: 16),
+            if (!wide && MediaQuery.sizeOf(context).width >= 680) ...[
+              TextField(
+                onChanged: (value) => setState(() => _query = value.trim()),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'search'.tr,
+                ),
               ),
-            );
-          }),
+              const SizedBox(height: 16),
+            ],
+            if (wide)
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  for (final (index, label) in _labels.indexed)
+                    WorkflowButton(
+                      '${label.tr} (${entries[index].length})',
+                      primary: _tab == index,
+                      onPressed: () => _selectTab(index),
+                    ),
+                ],
+              )
+            else
+              WorkflowPanel(
+                padding: 8,
+                child: WorkflowColumns(
+                  breakpoint: 540,
+                  children: [
+                    for (final (index, label) in _labels.indexed)
+                      WorkflowButton(
+                        '${label.tr} (${entries[index].length})',
+                        primary: _tab == index,
+                        onPressed: () => _selectTab(index),
+                        width: 0,
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 24),
+            if (items.isEmpty)
+              _empty(context)
+            else ...[
+              _total(context, items, wide),
+              const SizedBox(height: 24),
+              if (wide)
+                WorkflowColumns(
+                  weights: const [64, 36],
+                  children: [
+                    WorkflowPanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _labels[_tab].tr,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 12),
+                          WorkflowTable(
+                            minimumWidth: 0,
+                            rowHeight: 48,
+                            headers: [
+                              '${'customers'.tr} ${_descending ? '↓' : '↕'}',
+                              'application_phone'.tr,
+                              'scheduled_amount'.tr,
+                              'collected_amount'.tr,
+                              'remaining_amount'.tr,
+                              workflowText('Days late', 'យឺត'),
+                            ],
+                            rows: [
+                              for (final (loan, item, customer) in items)
+                                [
+                                  customer.fullName,
+                                  portfolioPhone(customer, staff),
+                                  explicitMoney(item.totalDue, loan.currency),
+                                  explicitMoney(item.paid, loan.currency),
+                                  explicitMoney(item.balance, loan.currency),
+                                  '${item.daysLate(today)} days',
+                                ],
+                            ],
+                            selectedIndex: items.indexOf(selected!),
+                            onSelect: (index) => setState(
+                              () => _selectedId = items[index].$2.id,
+                            ),
+                            onSort: () =>
+                                setState(() => _descending = !_descending),
+                          ),
+                          if (staff?.role == StaffRole.manager) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              '▫ Manager view • portraits and exact locations protected.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    _details(context, selected, staff, today, wide: true),
+                  ],
+                )
+              else
+                for (final entry in items) ...[
+                  _details(context, entry, staff, today, wide: false),
+                  const SizedBox(height: 12),
+                ],
+            ],
+          ],
         ),
+      ),
+    );
+  });
+
+  Widget _empty(BuildContext context) => WorkflowPanel(
+    padding: 32,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _tab == 2
+              ? workflowText(
+                  '✓ No paid installments',
+                  '✓ មិនមានការបង់ពេញក្នុងតម្រងនេះ',
+                )
+              : 'empty'.tr,
+          style: Theme.of(
+            context,
+          ).textTheme.headlineSmall?.copyWith(color: AppColors.teal),
+        ),
+        if (_tab == 2) ...[
+          const SizedBox(height: 12),
+          Text(
+            workflowText(
+              'No fully paid installments match the selected date. Partial payments remain in Due Today or Overdue until fully paid.',
+              'មិនមានការបង់ប្រាក់ពេញនៅថ្ងៃដែលបានជ្រើសរើស។ ការបង់មួយផ្នែកនៅតែមានក្នុងបញ្ជីរហូតដល់បង់ពេញ។',
+            ),
+            style: const TextStyle(color: AppColors.muted),
+          ),
+          const SizedBox(height: 12),
+          WorkflowButton(
+            'overdue'.tr,
+            primary: true,
+            onPressed: () => _selectTab(1),
+          ),
+        ],
       ],
     ),
   );
 
-  Widget _list(
-    BuildContext context,
-    List<(LoanEntity, LoanInstallmentEntity)> items,
-    Map<String, CustomerEntity> customers,
-    StaffUserEntity? staff,
-    DateTime now,
-    String section,
-  ) {
+  Widget _total(BuildContext context, List<_Entry> items, bool wide) {
     final totals = <LoanCurrency, double>{};
-    for (final (loan, item) in items) {
-      final amount = section == 'paid_today' ? item.paid : item.balance;
+    for (final (loan, item, _) in items) {
       totals.update(
         loan.currency,
-        (total) => total + amount,
-        ifAbsent: () => amount,
+        (value) => value + (_tab == 2 ? item.paid : item.balance),
+        ifAbsent: () => _tab == 2 ? item.paid : item.balance,
       );
     }
-    return RefreshIndicator(
-      onRefresh: controller.load,
-      child: ListView(
-        key: PageStorageKey(section),
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(
-          MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-          16,
-          MediaQuery.sizeOf(context).width >= 680 ? 32 : 16,
-          96,
-        ),
+    final color = wide
+        ? (_tab == 1 ? AppColors.danger : AppColors.teal)
+        : Colors.white;
+    return WorkflowPanel(
+      color: wide
+          ? (_tab == 1 ? AppColors.dangerBackground : AppColors.tealBackground)
+          : AppColors.navy,
+      child: Wrap(
+        spacing: 20,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
         children: [
-          if (totals.isNotEmpty)
-            Card(
-              color: AppColors.navy,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${section.tr} • ${DateFormat.yMMMd().format(now)}',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                    for (final currency in [LoanCurrency.khr, LoanCurrency.usd])
-                      if (totals[currency] case final total?)
-                        Text(
-                          explicitMoney(total, currency),
-                          style: Theme.of(
-                            context,
-                          ).textTheme.titleLarge?.copyWith(color: Colors.white),
-                        ),
-                  ],
-                ),
-              ),
-            ),
-          if (items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(48),
-              child: Center(child: Text('empty'.tr)),
-            ),
-          ...items.map((entry) {
-            final loan = entry.$1,
-                item = entry.$2,
-                customer = customers[loan.customerId];
-            final daysLate = item.daysLate(now);
-            return Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (customer != null) ...[
-                        CustomerPortrait(customer, size: 56),
-                        const SizedBox(height: 8),
-                        Text(
-                          customer.fullName,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        Text(
-                          portfolioPhone(customer, staff),
-                          style: const TextStyle(color: AppColors.teal),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      StatusChip(
-                        daysLate > 0 && !item.isPaid
-                            ? 'days_overdue'.trParams({'count': '$daysLate'})
-                            : section.tr,
-                        color: daysLate > 0 && !item.isPaid
-                            ? AppColors.danger
-                            : AppColors.teal,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '${loan.reference} · #${item.number} · ${DateFormat.yMMMd().format(item.dueDate)}',
-                        style: const TextStyle(color: AppColors.muted),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${'scheduled_amount'.tr} ${explicitMoney(item.totalDue, loan.currency)}',
-                      ),
-                      Text(
-                        '${'collected_amount'.tr} ${explicitMoney(item.paid, loan.currency)}',
-                      ),
-                      Text(
-                        '${'remaining_amount'.tr} ${explicitMoney(item.balance, loan.currency)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: daysLate > 0 && !item.isPaid
-                              ? AppColors.danger
-                              : AppColors.ink,
-                        ),
-                      ),
-                      if (!item.isPaid)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: () =>
-                                  _paymentDialog(context, loan, item.balance),
-                              icon: const Icon(Icons.add_card),
-                              label: Text('record_payment'.tr),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _paymentDialog(
-    BuildContext context,
-    LoanEntity loan,
-    double suggested,
-  ) async {
-    final amount = TextEditingController(
-      text: suggested.toStringAsFixed(loan.currency.decimals),
-    );
-    final receipt = TextEditingController(
-      text:
-          'RCP-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
-    );
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Record collection'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: amount,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Amount (${loan.currency.code})',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: receipt,
-              decoration: const InputDecoration(labelText: 'Receipt reference'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: Get.back, child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              final value = double.tryParse(amount.text);
-              if (value == null || value <= 0) return;
-              Get.back();
-              await controller.pay(loan, value, receipt.text.trim());
-            },
-            child: const Text('Save'),
+          Text(
+            '${_labels[_tab].tr} • ${explicitMoney(totals[LoanCurrency.khr] ?? 0, LoanCurrency.khr)}',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(color: color),
+          ),
+          Text(
+            '${explicitMoney(totals[LoanCurrency.usd] ?? 0, LoanCurrency.usd)} • ${items.length} installments',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(color: color),
           ),
         ],
       ),
     );
   }
 
-  static bool _sameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
-}
-
-class _CollectionTabs extends StatelessWidget {
-  const _CollectionTabs();
-
-  @override
-  Widget build(BuildContext context) {
-    final tabs = DefaultTabController.of(context);
-    const labels = ['due_today', 'overdue', 'paid_today'];
-    final media = MediaQuery.of(context);
-    final vertical =
-        media.size.width < 680 &&
-        media.size.height > 580 &&
-        media.textScaler.scale(16) <= 20;
-    if (!vertical) {
-      return TabBar(
-        isScrollable: media.textScaler.scale(16) > 20,
-        dividerColor: Colors.transparent,
-        indicatorSize: TabBarIndicatorSize.tab,
-        indicator: BoxDecoration(
-          color: AppColors.teal,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        labelColor: Colors.white,
-        unselectedLabelColor: AppColors.ink,
-        tabs: [for (final label in labels) Tab(text: label.tr)],
-      );
-    }
-    return ListenableBuilder(
-      listenable: tabs,
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _details(
+    BuildContext context,
+    _Entry entry,
+    StaffUserEntity? staff,
+    DateTime today, {
+    required bool wide,
+  }) {
+    final (loan, item, customer) = entry;
+    final days = item.daysLate(today);
+    final late = !item.isPaid && days > 0;
+    String amount(double value) => explicitMoney(value, loan.currency);
+    final oldestOpen = loan.installments.firstWhereOrNull(
+      (candidate) => !candidate.isPaid,
+    );
+    final canPay = !item.isPaid && oldestOpen?.id == item.id;
+    final heading = Theme.of(context).textTheme.titleLarge;
+    return WorkflowPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final (index, label) in labels.indexed)
-            Semantics(
-              selected: tabs.index == index,
-              child: tabs.index == index
-                  ? FilledButton(
-                      onPressed: () => tabs.animateTo(index),
-                      child: Text(label.tr),
-                    )
-                  : TextButton(
-                      onPressed: () => tabs.animateTo(index),
-                      child: Text(label.tr),
+          if (!wide && staff?.role != StaffRole.manager) ...[
+            CustomerPortrait(customer, size: 64),
+            const SizedBox(height: 8),
+          ],
+          Text(customer.fullName, style: heading?.copyWith(fontSize: 26)),
+          const SizedBox(height: 10),
+          Text(
+            '${loan.reference} • ${portfolioPhone(customer, staff)}',
+            style: const TextStyle(color: AppColors.muted),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              if (item.paid > 0 && !item.isPaid)
+                const StatusChip('Partially Paid', color: AppColors.warning),
+              StatusChip(
+                late ? 'overdue'.tr : _labels[_tab].tr,
+                color: late ? AppColors.danger : AppColors.teal,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Installment ${item.number.toString().padLeft(2, '0')} • ${workflowDate(item.dueDate)}',
+          ),
+          Text(
+            '${workflowText('Principal', 'ប្រាក់ដើម')} ${amount(item.principalDue)}',
+          ),
+          Text(
+            '${workflowText('Interest', 'ការប្រាក់')} ${amount(item.interestDue)}',
+          ),
+          Text('${'scheduled_amount'.tr} ${amount(item.totalDue)}'),
+          Text('${'collected_amount'.tr} ${amount(item.paid)}'),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: WorkflowPanel(
+              color: late ? AppColors.dangerBackground : AppColors.canvas,
+              padding: 16,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('remaining_amount'.tr),
+                  const SizedBox(height: 8),
+                  Text(
+                    amount(item.balance),
+                    style: heading?.copyWith(
+                      color: late ? AppColors.danger : AppColors.ink,
                     ),
+                  ),
+                  if (late)
+                    Text(
+                      'days_overdue'.trParams({'count': '$days'}),
+                      style: const TextStyle(color: AppColors.danger),
+                    ),
+                ],
+              ),
             ),
+          ),
+          if (!item.isPaid) ...[
+            const SizedBox(height: 12),
+            WorkflowButton(
+              '${'record_payment'.tr} →',
+              primary: true,
+              onPressed: () {
+                final target = oldestOpen;
+                if (target != null)
+                  Get.to(
+                    () => PaymentWorkflowPage(
+                      loan: loan,
+                      customer: customer,
+                      installment: target,
+                    ),
+                  );
+              },
+            ),
+            if (!canPay)
+              const Text(
+                'Payments apply to the oldest unpaid installment first.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+          ],
         ],
       ),
     );

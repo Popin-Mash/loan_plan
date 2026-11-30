@@ -9,6 +9,7 @@ import '../models/entities.dart';
 import '../routes/app_routes.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/workflow.dart';
 
 class DashboardPage extends GetView<HomeController> {
   const DashboardPage({super.key});
@@ -56,7 +57,8 @@ class DashboardPage extends GetView<HomeController> {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 680;
+        final wide = workflowDesktop(context);
+        final tablet = !wide && constraints.maxWidth >= 680;
         final gutter = wide ? 32.0 : 16.0;
         final outerMargin = ((constraints.maxWidth - 1360) / 2).clamp(
           0.0,
@@ -73,7 +75,7 @@ class DashboardPage extends GetView<HomeController> {
           final start = dateFormat.formatShortDate(from);
           final end = dateFormat.formatShortDate(through);
           final totals = controller.totals;
-          const currencies = [LoanCurrency.khr];
+          const currencies = [LoanCurrency.khr, LoanCurrency.usd];
           final counts = <RepaymentFrequency, int>{};
           final overdue = <(LoanEntity, LoanInstallmentEntity)>[];
           final today = DateUtils.dateOnly(DateTime.now());
@@ -115,34 +117,38 @@ class DashboardPage extends GetView<HomeController> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.symmetric(
                 horizontal: gutter + outerMargin,
-                vertical: gutter,
+                vertical: 16,
               ),
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: PageHeading(
-                        title: (wide ? 'dashboard' : 'home_title').tr,
-                        subtitle: staff,
+                if (wide || tablet)
+                  WorkflowHeader(
+                    title: 'dashboard'.tr,
+                    caption: 'Dashboard',
+                    subtitle: 'Dashboard • ${workflowDate(through)}',
+                    action: WorkflowButton(
+                      '${'new_application'.tr} +',
+                      primary: true,
+                      onPressed: () =>
+                          Get.toNamed<void>(AppRoutes.borrowerForm),
+                    ),
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: PageHeading(
+                          title: (wide ? 'dashboard' : 'home_title').tr,
+                          subtitle: staff,
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip:
-                          (error == null ? 'refresh_dashboard' : 'retry').tr,
-                      onPressed: _refresh,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                    if (wide) ...[
-                      const SizedBox(width: 8),
-                      FilledButton.icon(
-                        onPressed: () =>
-                            Get.toNamed<void>(AppRoutes.borrowerForm),
-                        icon: const Icon(Icons.add),
-                        label: Text('add_borrower'.tr),
+                      IconButton(
+                        tooltip:
+                            (error == null ? 'refresh_dashboard' : 'retry').tr,
+                        onPressed: _refresh,
+                        icon: const Icon(Icons.refresh),
                       ),
                     ],
-                  ],
-                ),
+                  ),
                 const SizedBox(height: 16),
                 if (busy || error != null)
                   Padding(
@@ -153,7 +159,7 @@ class DashboardPage extends GetView<HomeController> {
                     ),
                   ),
                 if (error == null && (!busy || counts.isNotEmpty)) ...[
-                  if (!wide) ...[
+                  if (!wide && !tablet) ...[
                     _Panel(
                       color: AppColors.tealBackground,
                       child: Column(
@@ -180,57 +186,92 @@ class DashboardPage extends GetView<HomeController> {
                     ),
                     const SizedBox(height: 16),
                   ],
-                  _Panel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  if (wide)
+                    WorkflowColumns(
+                      breakpoint: 700,
                       children: [
-                        Text(
-                          'report_filters'.tr,
-                          style: theme.textTheme.titleLarge,
-                        ).asHeading(),
-                        const SizedBox(height: 16),
-                        _DashboardGrid(
-                          minItemWidth: 232,
-                          children: [
-                            OutlinedButton.icon(
-                              style: focusStyle,
-                              onPressed: () => _selectPeriod(context),
-                              icon: const Icon(Icons.date_range),
-                              label: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('report_period'.tr),
-                                    Text('$start – $end'),
-                                  ],
-                                ),
+                        _DesktopFilter(
+                          'report_period'.tr,
+                          '$start – $end ▾',
+                          onTap: () => _selectPeriod(context),
+                        ),
+                        _DesktopFilter('currency'.tr, 'KHR · Cambodian riel'),
+                        _DesktopFilter(
+                          workflowText('Staff', 'មន្ត្រីឥណទាន'),
+                          staff,
+                        ),
+                        PopupMenuButton<RepaymentFrequency?>(
+                          tooltip: 'frequency'.tr,
+                          onSelected: (value) =>
+                              controller.frequencyFilter.value = value,
+                          itemBuilder: (_) => [
+                            PopupMenuItem(child: Text('all_frequencies'.tr)),
+                            for (final item in RepaymentFrequency.values)
+                              PopupMenuItem(
+                                value: item,
+                                child: Text(item.name.tr),
                               ),
-                            ),
-                            _ReportFilter<RepaymentFrequency>(
-                              label: 'frequency'.tr,
-                              value: frequency,
-                              options: {
-                                null: 'all_frequencies'.tr,
-                                for (final item in RepaymentFrequency.values)
-                                  item: item.name.tr,
-                              },
-                              onChanged: (value) =>
-                                  controller.frequencyFilter.value = value,
-                            ),
-                            const Chip(label: Text('KHR · Cambodian riel')),
                           ],
+                          child: _DesktopFilter(
+                            'frequency'.tr,
+                            '${frequency?.name.tr ?? 'all_frequencies'.tr} ▾',
+                          ),
                         ),
                       ],
+                    )
+                  else
+                    _Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'report_filters'.tr,
+                            style: theme.textTheme.titleLarge,
+                          ).asHeading(),
+                          const SizedBox(height: 16),
+                          _DashboardGrid(
+                            minItemWidth: 232,
+                            children: [
+                              OutlinedButton.icon(
+                                style: focusStyle,
+                                onPressed: () => _selectPeriod(context),
+                                icon: const Icon(Icons.date_range),
+                                label: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text('report_period'.tr),
+                                      Text('$start – $end'),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              _ReportFilter<RepaymentFrequency>(
+                                label: 'frequency'.tr,
+                                value: frequency,
+                                options: {
+                                  null: 'all_frequencies'.tr,
+                                  for (final item in RepaymentFrequency.values)
+                                    item: item.name.tr,
+                                },
+                                onChanged: (value) =>
+                                    controller.frequencyFilter.value = value,
+                              ),
+                              const Chip(label: Text('KHR · Cambodian riel')),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
+                  SizedBox(height: wide ? 24 : 16),
                   _DashboardGrid(
-                    minItemWidth: 224,
-                    maxColumns: 4,
+                    minItemWidth: tablet ? 250 : 215,
+                    maxColumns: tablet ? 2 : 4,
                     children: [
                       _MetricCard(
                         title: 'total_disbursed'.tr,
@@ -258,10 +299,10 @@ class DashboardPage extends GetView<HomeController> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _DashboardGrid(
-                    minItemWidth: 390,
-                    maxColumns: 2,
+                  SizedBox(height: wide ? 24 : 16),
+                  WorkflowColumns(
+                    weights: const [63, 37],
+                    breakpoint: 680,
                     children: [
                       _TrendCard(
                         trend: chart,
@@ -299,9 +340,14 @@ class DashboardPage extends GetView<HomeController> {
                                 ),
                               ),
                             const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: () => controller.selectedTab.value = 3,
-                              child: Text('view_collections'.tr),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: WorkflowButton(
+                                '${'view_collections'.tr} →',
+                                primary: true,
+                                onPressed: () =>
+                                    controller.selectedTab.value = 3,
+                              ),
                             ),
                           ],
                         ),
@@ -309,35 +355,73 @@ class DashboardPage extends GetView<HomeController> {
                     ],
                   ),
                   const SizedBox(height: 24),
-                  Text(
-                    'portfolio_by_frequency'.tr,
-                    style: theme.textTheme.titleLarge,
-                  ).asHeading(),
-                  const SizedBox(height: 4),
-                  Text('all_portfolio_loans'.tr, style: secondaryText),
-                  const SizedBox(height: 12),
-                  _DashboardGrid(
-                    minItemWidth: 180,
-                    children: [
-                      for (final item in RepaymentFrequency.values)
-                        _Panel(
-                          child: MergeSemantics(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(item.name.tr),
-                                const SizedBox(height: 4),
-                                Text(
-                                  NumberFormat.decimalPattern().format(
-                                    counts[item] ?? 0,
-                                  ),
-                                  style: theme.textTheme.titleLarge,
-                                ),
-                              ],
+                  WorkflowPanel(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              workflowText(
+                                'Overdue installments',
+                                'ការសងហួសកំណត់',
+                              ),
+                              style: theme.textTheme.titleLarge,
+                            ).asHeading(),
+                            TextButton(
+                              onPressed: () => controller.selectedTab.value = 3,
+                              child: Text(
+                                workflowText('View all →', 'មើលទាំងអស់ →'),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                    ],
+                        const SizedBox(height: 12),
+                        if (overdue.isEmpty)
+                          Text('empty'.tr)
+                        else if (wide)
+                          WorkflowTable(
+                            headers: [
+                              'customers'.tr,
+                              'applications'.tr,
+                              workflowText('Due date', 'ថ្ងៃកំណត់'),
+                              'remaining_amount'.tr,
+                              'overdue'.tr,
+                            ],
+                            rows: [
+                              for (final (loan, item) in overdue.take(2))
+                                [
+                                  controller.customers
+                                          .firstWhereOrNull(
+                                            (entry) =>
+                                                entry.id == loan.customerId,
+                                          )
+                                          ?.fullName ??
+                                      loan.customerId,
+                                  loan.reference,
+                                  workflowDate(item.dueDate),
+                                  explicitMoney(item.balance, loan.currency),
+                                  'days_overdue'.trParams({
+                                    'count': '${item.daysLate(today)}',
+                                  }),
+                                ],
+                            ],
+                          )
+                        else
+                          for (final (loan, item) in overdue.take(2))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: WorkflowPanel(
+                                color: AppColors.canvas,
+                                child: Text(
+                                  '${controller.customers.firstWhereOrNull((entry) => entry.id == loan.customerId)?.fullName ?? loan.reference} • ${explicitMoney(item.balance, loan.currency)}',
+                                ),
+                              ),
+                            ),
+                      ],
+                    ),
                   ),
                 ],
               ],
@@ -347,6 +431,40 @@ class DashboardPage extends GetView<HomeController> {
       },
     );
   }
+}
+
+class _DesktopFilter extends StatelessWidget {
+  const _DesktopFilter(this.label, this.value, {this.onTap});
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(8),
+      side: const BorderSide(color: AppColors.line),
+    ),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: AppColors.muted),
+            ),
+            const SizedBox(height: 4),
+            Text(value, style: const TextStyle(fontSize: 16)),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 extension on Text {
@@ -467,7 +585,7 @@ class _Panel extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       color: color ?? colors.surface,
-      child: Padding(padding: const EdgeInsets.all(16), child: child),
+      child: Padding(padding: const EdgeInsets.all(20), child: child),
     );
   }
 }
@@ -497,7 +615,7 @@ class _MetricCard extends StatelessWidget {
             style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.muted),
           ),
           for (final (index, currency) in currencies.indexed) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Text(
               explicitMoney(amounts[currency] ?? 0, currency),
               style:
@@ -510,7 +628,7 @@ class _MetricCard extends StatelessWidget {
                       ),
             ),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Text(
             caption,
             style: theme.textTheme.bodySmall?.copyWith(color: AppColors.muted),
@@ -626,7 +744,7 @@ class _TrendCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
-                      height: 130,
+                      height: bars ? 142 : 130,
                       child: CustomPaint(
                         painter: _TrendPainter(trend, bars: bars),
                       ),
@@ -666,7 +784,7 @@ class _TrendPainter extends CustomPainter {
     final bottom = size.height - 12;
     final height = bottom - top;
     final grid = Paint()..color = AppColors.line;
-    for (var line = 0; line < 3; line++) {
+    for (var line = 0; !bars && line < 3; line++) {
       final y = top + height * line / 2;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }

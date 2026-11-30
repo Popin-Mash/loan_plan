@@ -90,6 +90,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
           startDate: result.startDate,
           notes: result.notes,
           isActive: result.isActive,
+          avatarBytes: result.avatarBytes,
+          avatarExtension: result.avatarExtension,
         ),
       ),
       'Employee created',
@@ -116,6 +118,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
           jobTitle: result.jobTitle,
           startDate: result.startDate,
           notes: result.notes,
+          avatarBytes: result.avatarBytes,
+          avatarExtension: result.avatarExtension,
+          removeAvatar: result.removeAvatar,
         ),
       ),
       'Employee updated',
@@ -405,17 +410,7 @@ class _EmployeeCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                backgroundColor: member.isActive
-                    ? AppColors.tealBackground
-                    : Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: Icon(
-                  member.role == StaffRole.manager
-                      ? Icons.admin_panel_settings_outlined
-                      : Icons.badge_outlined,
-                  color: member.isActive ? AppColors.teal : AppColors.muted,
-                ),
-              ),
+              StaffPortrait(member, size: 48),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

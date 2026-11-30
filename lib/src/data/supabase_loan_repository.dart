@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -83,6 +85,62 @@ class SupabaseLoanRepository implements LoanRepository {
       history.add(await _completeLoan(row));
     }
     return history;
+  }
+
+  @override
+  Future<void> updateCustomerAvatar(
+    CustomerEntity customer, {
+    Uint8List? photoBytes,
+    String photoExtension = 'jpg',
+  }) async {
+    final staffId = _db.auth.currentUser?.id;
+    if (staffId == null) {
+      throw StateError('Sign in before changing a customer photo.');
+    }
+    if (customer.officerId != staffId) {
+      throw StateError('Only the assigned officer can change this photo.');
+    }
+    String? newPath;
+    if (photoBytes != null) {
+      final extension =
+          const {
+            'jpg',
+            'jpeg',
+            'png',
+            'webp',
+          }.contains(photoExtension.toLowerCase())
+          ? photoExtension.toLowerCase()
+          : 'jpg';
+      newPath = '${customer.id}/$staffId/${_uuid.v4()}.$extension';
+      await _db.storage
+          .from('customer-faces')
+          .uploadBinary(
+            newPath,
+            photoBytes,
+            fileOptions: FileOptions(
+              contentType: extension == 'png'
+                  ? 'image/png'
+                  : extension == 'webp'
+                  ? 'image/webp'
+                  : 'image/jpeg',
+            ),
+          );
+    }
+    try {
+      await _db
+          .from('customers')
+          .update({'face_photo_path': newPath})
+          .eq('id', customer.id);
+    } catch (_) {
+      if (newPath != null) {
+        await _db.storage.from('customer-faces').remove([newPath]);
+      }
+      rethrow;
+    }
+    final oldPath = customer.photoPath;
+    if (oldPath != null && oldPath != newPath) {
+      await _db.storage.from('customer-faces').remove([oldPath]);
+    }
   }
 
   Future<List<Map<String, dynamic>>> _readAllRows(
@@ -254,7 +312,13 @@ class SupabaseLoanRepository implements LoanRepository {
           .uploadBinary(
             photoPath,
             command.photoBytes!,
-            fileOptions: const FileOptions(upsert: false),
+            fileOptions: FileOptions(
+              contentType: switch (command.photoExtension) {
+                'png' => 'image/png',
+                'webp' => 'image/webp',
+                _ => 'image/jpeg',
+              },
+            ),
           );
     }
 
@@ -312,6 +376,33 @@ class SupabaseLoanRepository implements LoanRepository {
         .eq('id', result['application_id'] as String)
         .single();
     return _application(row);
+  }
+
+  @override
+  Future<LoanApplicationEntity> reviseApplication(
+    String id,
+    NewApplication command,
+  ) async {
+    final row = await _db.rpc<Map<String, dynamic>>(
+      'revise_loan_application',
+      params: {
+        'p_application_id': id,
+        'p_product_id': command.productId,
+        'p_principal': command.principal,
+        'p_term': command.term,
+        'p_periodic_rate_percent': command.periodicRatePercent,
+        'p_submit': command.submitNow,
+      },
+    );
+    return _application(row);
+  }
+
+  @override
+  Future<void> requestApplicationChanges(String id, String reason) async {
+    await _db.rpc(
+      'request_loan_application_changes',
+      params: {'p_application_id': id, 'p_reason': reason},
+    );
   }
 
   @override
@@ -413,6 +504,9 @@ class SupabaseLoanRepository implements LoanRepository {
         status: _status(row['status'] as String),
         officerId: row['officer_id'] as String,
         createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
+        submittedAt: row['submitted_at'] == null
+            ? null
+            : DateTime.parse(row['submitted_at'] as String).toLocal(),
         reviewedBy: row['reviewed_by'] as String?,
         reviewedAt: row['reviewed_at'] == null
             ? null
@@ -428,6 +522,7 @@ class SupabaseLoanRepository implements LoanRepository {
       RepaymentFrequency.values.firstWhere((item) => item.name == value);
   static ApplicationStatus _status(String value) => switch (value) {
     'under_review' => ApplicationStatus.underReview,
+    'changes_requested' => ApplicationStatus.changesRequested,
     _ => ApplicationStatus.values.firstWhere((item) => item.name == value),
   };
 }

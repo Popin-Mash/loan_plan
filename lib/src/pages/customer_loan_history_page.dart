@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../controllers/home_controller.dart';
 import '../data/loan_repository.dart';
 import '../models/entities.dart';
 import '../routes/app_routes.dart';
+import '../services/auth_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/saved_loan_installment.dart';
+import '../widgets/workflow.dart';
+import 'application_form_page.dart';
 
 class CustomerLoanHistoryPage extends StatefulWidget {
   const CustomerLoanHistoryPage({super.key, required this.customer});
@@ -20,15 +26,18 @@ class CustomerLoanHistoryPage extends StatefulWidget {
 class _CustomerLoanHistoryPageState extends State<CustomerLoanHistoryPage> {
   final _repository = Get.find<LoanRepository>();
   late Future<List<LoanEntity>> _history;
+  late CustomerEntity _customer;
+  var _savingAvatar = false;
 
   @override
   void initState() {
     super.initState();
-    _history = _repository.loansForCustomer(widget.customer.id);
+    _customer = widget.customer;
+    _history = _repository.loansForCustomer(_customer.id);
   }
 
   Future<void> _refresh() async {
-    final request = _repository.loansForCustomer(widget.customer.id);
+    final request = _repository.loansForCustomer(_customer.id);
     setState(() {
       _history = request;
     });
@@ -37,137 +46,337 @@ class _CustomerLoanHistoryPageState extends State<CustomerLoanHistoryPage> {
   }
 
   Future<void> _startNewLoan() async {
-    await Get.toNamed<void>(
-      AppRoutes.applicationForm,
-      arguments: widget.customer,
-    );
+    await Get.toNamed<void>(AppRoutes.applicationForm, arguments: _customer);
     if (mounted) await _refresh();
+  }
+
+  Future<void> _editAvatar() async {
+    if (_savingAvatar) return;
+    final action = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo'),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+            if (_customer.photoPath != null ||
+                _customer.photoUrl != null ||
+                _customer.photoBytes != null)
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('Remove photo'),
+                onTap: () => Navigator.pop(context, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    try {
+      setState(() => _savingAvatar = true);
+      XFile? file;
+      if (action is ImageSource) {
+        file = await ImagePicker().pickImage(
+          source: action,
+          imageQuality: 80,
+          maxWidth: 1200,
+          maxHeight: 1200,
+        );
+        if (file == null) return;
+      }
+      final bytes = await file?.readAsBytes();
+      if (bytes != null && bytes.length > 5 * 1024 * 1024) {
+        throw StateError('Choose a photo smaller than 5 MB.');
+      }
+      final rawExtension = file?.name.split('.').last.toLowerCase() ?? 'jpg';
+      final extension =
+          const {'jpg', 'jpeg', 'png', 'webp'}.contains(rawExtension)
+          ? rawExtension
+          : 'jpg';
+      await _repository.updateCustomerAvatar(
+        _customer,
+        photoBytes: bytes,
+        photoExtension: extension,
+      );
+      if (!mounted) return;
+      setState(() {
+        _customer = CustomerEntity(
+          id: _customer.id,
+          fullName: _customer.fullName,
+          gender: _customer.gender,
+          dateOfBirth: _customer.dateOfBirth,
+          placeOfBirth: _customer.placeOfBirth,
+          address: _customer.address,
+          phone: _customer.phone,
+          latitude: _customer.latitude,
+          longitude: _customer.longitude,
+          officerId: _customer.officerId,
+          photoPath: bytes == null ? null : 'pending-refresh',
+          photoBytes: bytes,
+        );
+      });
+      if (Get.isRegistered<HomeController>()) {
+        await Get.find<HomeController>().load();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update photo: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingAvatar = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Scaffold(
-      backgroundColor: colors.surfaceContainerLowest,
-      appBar: AppBar(
-        title: Text(
-          'customer_loan_history'.tr,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'loan_history_refresh'.tr,
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: FutureBuilder<List<LoanEntity>>(
-          future: _history,
-          builder: (context, snapshot) {
-            final loans = snapshot.data ?? const <LoanEntity>[];
-            final loading = snapshot.connectionState == ConnectionState.waiting;
-            final showLoans = loans.isNotEmpty && !snapshot.hasError;
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final side =
-                    16 +
-                    (constraints.maxWidth - 940).clamp(0, double.infinity) / 2;
-                return RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: side,
-                      vertical: 16,
-                    ),
-                    itemCount: showLoans ? loans.length + 2 : 2,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      if (index == 0) {
-                        return _CustomerHeading(
-                          customer: widget.customer,
-                          onNewLoan: _startNewLoan,
-                        );
-                      }
-                      if (index == 1) {
-                        if (loading && loans.isEmpty) {
-                          return Semantics(
-                            liveRegion: true,
-                            child: Text('loan_history_loading'.tr),
-                          );
-                        }
-                        if (snapshot.hasError) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Semantics(
-                                liveRegion: true,
-                                child: Text('loan_history_error'.tr),
-                              ),
-                              const SizedBox(height: 8),
-                              OutlinedButton(
-                                onPressed: _refresh,
-                                child: Text('retry'.tr),
-                              ),
-                            ],
-                          );
-                        }
-                        if (loans.isEmpty) return Text('loan_history_empty'.tr);
-                        return _HistorySummary(loans: loans);
-                      }
-                      final loan = loans[index - 2];
-                      return _LoanHistoryEntry(
-                        key: ValueKey(loan.id),
-                        loan: loan,
-                      );
-                    },
+    final staff = AuthService.instance.currentUser.value;
+    final desktop = workflowDesktop(context);
+    final side = desktop ? 32.0 : 16.0;
+    return WorkflowScaffold(
+      section: 2,
+      body: FutureBuilder<List<LoanEntity>>(
+        future: _history,
+        builder: (context, snapshot) {
+          final loans = snapshot.data ?? const <LoanEntity>[];
+          final profile = _CustomerHeading(
+            customer: _customer,
+            onNewLoan: _startNewLoan,
+            onEditAvatar: staff?.id == _customer.officerId ? _editAvatar : null,
+            savingAvatar: _savingAvatar,
+            staff: staff,
+            desktop: desktop,
+          );
+          final history = WorkflowPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    loans.isEmpty)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('loan_history_loading'.tr),
+                  )
+                else if (snapshot.hasError) ...[
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('loan_history_error'.tr),
                   ),
-                );
-              },
-            );
-          },
-        ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: WorkflowButton('retry'.tr, onPressed: _refresh),
+                  ),
+                ] else ...[
+                  _HistorySummary(loans: loans),
+                  const SizedBox(height: 12),
+                  if (loans.isEmpty) Text('loan_history_empty'.tr),
+                  for (final loan in loans) ...[
+                    _LoanHistoryEntry(key: ValueKey(loan.id), loan: loan),
+                    const SizedBox(height: 8),
+                  ],
+                  if (Get.isRegistered<HomeController>())
+                    Obx(() {
+                      final home = Get.find<HomeController>();
+                      final applications = home.applications
+                          .where(
+                            (app) =>
+                                app.customerId == _customer.id &&
+                                home.loanForApplication(app.id) == null,
+                          )
+                          .toList();
+                      if (applications.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 12),
+                          Text(
+                            'applications'.tr,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          WorkflowTable(
+                            minimumWidth: 290,
+                            headers: [
+                              workflowText('Reference', 'លេខយោង'),
+                              'application_principal'.tr,
+                              workflowText('Status', 'ស្ថានភាព'),
+                            ],
+                            rows: [
+                              for (final app in applications)
+                                [
+                                  app.reference,
+                                  explicitMoney(
+                                    app.requestedPrincipal,
+                                    app.currency,
+                                  ),
+                                  applicationStatusText(app.status),
+                                ],
+                            ],
+                          ),
+                          for (final app in applications)
+                            if (app.officerId == staff?.id &&
+                                app.currency == LoanCurrency.khr &&
+                                (app.status == ApplicationStatus.draft ||
+                                    app.status ==
+                                        ApplicationStatus.changesRequested))
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: () => Get.to<void>(
+                                    () => ApplicationFormPage(
+                                      existingCustomer: _customer,
+                                      guided: true,
+                                      draft: app,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${workflowText('Continue draft', 'បន្តពាក្យព្រាង')} • ${app.reference} →',
+                                  ),
+                                ),
+                              ),
+                        ],
+                      );
+                    }),
+                ],
+                if (desktop)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: WorkflowButton(
+                      'repeat_loan'.tr,
+                      primary: true,
+                      onPressed: _startNewLoan,
+                    ),
+                  ),
+              ],
+            ),
+          );
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(side, 16, side, 32),
+              children: [
+                WorkflowHeader(
+                  title: workflowText('Customer profile', 'ប្រវត្តិអតិថិជន'),
+                  caption: 'Customer profile',
+                  action: IconButton(
+                    tooltip: 'loan_history_refresh'.tr,
+                    onPressed: _refresh,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                WorkflowColumns(
+                  weights: const [36, 64],
+                  breakpoint: desktop ? 675 : double.infinity,
+                  children: [profile, history],
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 }
 
 class _CustomerHeading extends StatelessWidget {
-  const _CustomerHeading({required this.customer, required this.onNewLoan});
+  const _CustomerHeading({
+    required this.customer,
+    required this.onNewLoan,
+    required this.onEditAvatar,
+    required this.savingAvatar,
+    required this.staff,
+    required this.desktop,
+  });
 
   final CustomerEntity customer;
   final VoidCallback onNewLoan;
+  final VoidCallback? onEditAvatar;
+  final bool savingAvatar;
+  final StaffUserEntity? staff;
+  final bool desktop;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      color: colors.surface,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CustomerPortrait(customer, size: 80),
-            const SizedBox(height: 8),
-            Semantics(
-              container: true,
-              header: true,
-              child: Text(
-                customer.fullName,
-                style: theme.textTheme.headlineSmall,
-              ),
+    final manager = staff?.role == StaffRole.manager;
+    return WorkflowPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!manager || onEditAvatar != null)
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                CustomerPortrait(customer, size: 80),
+                if (onEditAvatar != null)
+                  PositionedDirectional(
+                    end: 0,
+                    bottom: 0,
+                    child: IconButton.filledTonal(
+                      key: const ValueKey('edit-customer-avatar'),
+                      tooltip: 'Change profile photo',
+                      onPressed: savingAvatar ? null : onEditAvatar,
+                      icon: savingAvatar
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.add_a_photo_outlined, size: 20),
+                    ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(customer.phone),
-            if (customer.address.trim().isNotEmpty) Text(customer.address),
+          const SizedBox(height: 8),
+          Semantics(
+            container: true,
+            header: true,
+            child: Text(
+              customer.fullName,
+              style: theme.textTheme.headlineSmall,
+            ),
+          ),
+          const SizedBox(height: 4),
+          if (desktop) ...[
+            Text(customer.id, style: const TextStyle(color: AppColors.muted)),
+            const SizedBox(height: 12),
+            Text(
+              workflowText('Personal information', 'ព័ត៌មានផ្ទាល់ខ្លួន'),
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+          ],
+          Text(
+            '${'application_gender'.tr} • ${'gender_${customer.gender.toLowerCase()}'.tr}',
+          ),
+          Text(
+            '${workflowDate(customer.dateOfBirth)} • ${customer.ageOn(DateTime.now())} ${workflowText('years', 'ឆ្នាំ')}',
+          ),
+          Text(customer.placeOfBirth),
+          Text(portfolioPhone(customer, staff)),
+          if (!manager && customer.address.trim().isNotEmpty)
+            Text(customer.address),
+          if (manager) ...[
+            const SizedBox(height: 12),
+            const Text(
+              '▫ Exact location and portrait hidden in manager view.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+          ],
+          if (!desktop) ...[
             const SizedBox(height: 14),
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
@@ -176,7 +385,7 @@ class _CustomerHeading extends StatelessWidget {
               label: Text('repeat_loan'.tr),
             ),
           ],
-        ),
+        ],
       ),
     );
   }

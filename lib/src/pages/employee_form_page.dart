@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../models/entities.dart';
@@ -22,6 +23,9 @@ class EmployeeFormResult {
     required this.jobTitle,
     required this.startDate,
     required this.notes,
+    this.avatarBytes,
+    this.avatarExtension = 'jpg',
+    this.removeAvatar = false,
   });
 
   final String fullName;
@@ -37,6 +41,9 @@ class EmployeeFormResult {
   final String jobTitle;
   final DateTime startDate;
   final String notes;
+  final Uint8List? avatarBytes;
+  final String avatarExtension;
+  final bool removeAvatar;
 }
 
 class EmployeeFormPage extends StatefulWidget {
@@ -65,6 +72,9 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   late DateTime _startDate;
   late StaffRole _role;
   late bool _active;
+  Uint8List? _avatarBytes;
+  String _avatarExtension = 'jpg';
+  bool _removeAvatar = false;
   bool _showPassword = false;
   bool _showConfirmPassword = false;
 
@@ -180,6 +190,64 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     if (date != null && mounted) setState(() => _startDate = date);
   }
 
+  Future<void> _chooseAvatar() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take photo'),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        imageQuality: 80,
+        maxWidth: 1200,
+        maxHeight: 1200,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 5 * 1024 * 1024) {
+        throw StateError('Choose a photo smaller than 5 MB.');
+      }
+      final extension = file.name.split('.').last.toLowerCase();
+      if (!mounted) return;
+      setState(() {
+        _avatarBytes = bytes;
+        _avatarExtension =
+            const {'jpg', 'jpeg', 'png', 'webp'}.contains(extension)
+            ? extension
+            : 'jpg';
+        _removeAvatar = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not select photo: $error')));
+    }
+  }
+
+  void _clearAvatar() => setState(() {
+    _avatarBytes = null;
+    _removeAvatar = true;
+  });
+
   void _save() {
     FocusScope.of(context).unfocus();
     final invalid = _formKey.currentState!.validateGranularly();
@@ -214,6 +282,9 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         jobTitle: _jobTitle.text.trim(),
         startDate: _startDate,
         notes: _notes.text.trim(),
+        avatarBytes: _avatarBytes,
+        avatarExtension: _avatarExtension,
+        removeAvatar: _removeAvatar,
       ),
     );
   }
@@ -245,6 +316,25 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _FormHero(creating: _creating),
+                          const SizedBox(height: 16),
+                          _SectionCard(
+                            icon: Icons.account_circle_outlined,
+                            title: 'Profile photo',
+                            subtitle: 'Shown on the employee profile and list',
+                            child: _AvatarEditor(
+                              name: _name.text,
+                              bytes: _avatarBytes,
+                              existingUrl: _removeAvatar
+                                  ? null
+                                  : widget.member?.avatarUrl,
+                              hasAvatar:
+                                  _avatarBytes != null ||
+                                  (!_removeAvatar &&
+                                      widget.member?.avatarUrl != null),
+                              onChoose: _chooseAvatar,
+                              onRemove: _clearAvatar,
+                            ),
+                          ),
                           const SizedBox(height: 16),
                           _SectionCard(
                             icon: Icons.person_outline,
@@ -672,6 +762,75 @@ class _FormHero extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _AvatarEditor extends StatelessWidget {
+  const _AvatarEditor({
+    required this.name,
+    required this.bytes,
+    required this.existingUrl,
+    required this.hasAvatar,
+    required this.onChoose,
+    required this.onRemove,
+  });
+
+  final String name;
+  final Uint8List? bytes;
+  final String? existingUrl;
+  final bool hasAvatar;
+  final VoidCallback onChoose;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final ImageProvider? image = bytes != null
+        ? MemoryImage(bytes!)
+        : existingUrl != null
+        ? NetworkImage(existingUrl!)
+        : null;
+    return Wrap(
+      spacing: 20,
+      runSpacing: 14,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        CircleAvatar(
+          key: const ValueKey('employee-avatar-preview'),
+          radius: 44,
+          backgroundColor: AppColors.tealBackground,
+          foregroundImage: image,
+          onForegroundImageError: image == null ? null : (_, _) {},
+          child: image == null
+              ? Text(
+                  name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: AppColors.teal,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                  ),
+                )
+              : null,
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('choose-employee-avatar'),
+              onPressed: onChoose,
+              icon: const Icon(Icons.add_a_photo_outlined),
+              label: Text(hasAvatar ? 'Change photo' : 'Add photo'),
+            ),
+            if (hasAvatar)
+              TextButton.icon(
+                onPressed: onRemove,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Remove'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class _SectionCard extends StatelessWidget {

@@ -214,11 +214,11 @@ class LoanApplicationRow {
         periodicRatePercent: map['periodic_rate_percent'] == null
             ? null
             : _double(map['periodic_rate_percent']),
-        status: ApplicationStatus.values.firstWhere(
-          (item) =>
-              item.name ==
-              (map['status'] == 'under_review' ? 'underReview' : map['status']),
-        ),
+        status: switch (map['status']) {
+          'under_review' => ApplicationStatus.underReview,
+          'changes_requested' => ApplicationStatus.changesRequested,
+          final status => ApplicationStatus.values.byName(status as String),
+        },
         officerId: map['officer_id'] as String,
         submittedAt: map['submitted_at'] == null
             ? null

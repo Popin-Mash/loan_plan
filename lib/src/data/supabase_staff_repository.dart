@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter/cupertino.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../models/entities.dart';
 import 'staff_repository.dart';
@@ -17,50 +20,81 @@ class SupabaseStaffRepository implements StaffRepository {
         .select()
         .order('is_active', ascending: false)
         .order('full_name');
-    return rows.map<StaffMemberEntity>(_staffMember).toList();
+    return Future.wait(
+      rows.map<Future<StaffMemberEntity>>((row) async {
+        final path = row['avatar_path'] as String?;
+        final url = path == null
+            ? null
+            : await _db.storage
+                  .from('staff-avatars')
+                  .createSignedUrl(path, const Duration(hours: 1).inSeconds);
+        return _staffMember(row, avatarUrl: url);
+      }),
+    );
   }
 
   @override
-  Future<void> create(NewStaffMember member) => _invoke({
-    'action': 'create',
-    'fullName': member.fullName.trim(),
-    'email': member.email.trim().toLowerCase(),
-    'password': member.password,
-    'role': member.role.name,
-    'phone': member.phone.trim(),
-    'gender': member.gender,
-    'dateOfBirth': member.dateOfBirth?.toIso8601String().split('T').first,
-    'nationalId': member.nationalId.trim(),
-    'address': member.address.trim(),
-    'jobTitle': member.jobTitle.trim(),
-    'startDate': member.startDate?.toIso8601String().split('T').first,
-    'notes': member.notes.trim(),
-    'isActive': member.isActive,
-  });
+  Future<void> create(NewStaffMember member) async {
+    final data = await _invoke({
+      'action': 'create',
+      'fullName': member.fullName.trim(),
+      'email': member.email.trim().toLowerCase(),
+      'password': member.password,
+      'role': member.role.name,
+      'phone': member.phone.trim(),
+      'gender': member.gender,
+      'dateOfBirth': member.dateOfBirth?.toIso8601String().split('T').first,
+      'nationalId': member.nationalId.trim(),
+      'address': member.address.trim(),
+      'jobTitle': member.jobTitle.trim(),
+      'startDate': member.startDate?.toIso8601String().split('T').first,
+      'notes': member.notes.trim(),
+      'isActive': member.isActive,
+    });
+    final id = data['employeeId'] as String?;
+    if (id != null && member.avatarBytes != null) {
+      try {
+        await _replaceAvatar(id, member.avatarBytes!, member.avatarExtension);
+      } catch (error, stackTrace) {
+        // Keep account creation atomic from the manager's perspective.
+        try {
+          await _invoke({'action': 'delete', 'id': id});
+        } catch (_) {}
+        Error.throwWithStackTrace(error, stackTrace);
+      }
+    }
+  }
 
   @override
-  Future<void> update(String id, StaffMemberChanges changes) => _invoke({
-    'action': 'update',
-    'id': id,
-    'fullName': changes.fullName.trim(),
-    'email': changes.email.trim().toLowerCase(),
-    'role': changes.role.name,
-    'isActive': changes.isActive,
-    'password': changes.password,
-    'phone': changes.phone.trim(),
-    'gender': changes.gender,
-    'dateOfBirth': changes.dateOfBirth?.toIso8601String().split('T').first,
-    'nationalId': changes.nationalId.trim(),
-    'address': changes.address.trim(),
-    'jobTitle': changes.jobTitle.trim(),
-    'startDate': changes.startDate?.toIso8601String().split('T').first,
-    'notes': changes.notes.trim(),
-  });
+  Future<void> update(String id, StaffMemberChanges changes) async {
+    await _invoke({
+      'action': 'update',
+      'id': id,
+      'fullName': changes.fullName.trim(),
+      'email': changes.email.trim().toLowerCase(),
+      'role': changes.role.name,
+      'isActive': changes.isActive,
+      'password': changes.password,
+      'phone': changes.phone.trim(),
+      'gender': changes.gender,
+      'dateOfBirth': changes.dateOfBirth?.toIso8601String().split('T').first,
+      'nationalId': changes.nationalId.trim(),
+      'address': changes.address.trim(),
+      'jobTitle': changes.jobTitle.trim(),
+      'startDate': changes.startDate?.toIso8601String().split('T').first,
+      'notes': changes.notes.trim(),
+    });
+    if (changes.avatarBytes != null) {
+      await _replaceAvatar(id, changes.avatarBytes!, changes.avatarExtension);
+    } else if (changes.removeAvatar) {
+      await _setAvatarPath(id, null);
+    }
+  }
 
   @override
   Future<void> delete(String id) => _invoke({'action': 'delete', 'id': id});
 
-  Future<void> _invoke(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> _invoke(Map<String, dynamic> body) async {
     try {
       final response = await _db.functions.invoke(
         'manage-employee',
@@ -70,8 +104,9 @@ class SupabaseStaffRepository implements StaffRepository {
       if (data is Map && data['error'] is String) {
         throw StateError(data['error'] as String);
       }
+      return Map<String, dynamic>.from(data as Map);
     } on FunctionException catch (error) {
-      debugPrint('Supabase staff repository error: ${error}');
+      debugPrint('Supabase staff repository error: $error');
       final details = error.details;
       if (details is Map && details['error'] is String) {
         debugPrint('Supabase staff repository error: ${details['error']}');
@@ -92,7 +127,52 @@ class SupabaseStaffRepository implements StaffRepository {
     }
   }
 
-  StaffMemberEntity _staffMember(Map<String, dynamic> row) => StaffMemberEntity(
+  Future<void> _replaceAvatar(
+    String staffId,
+    List<int> bytes,
+    String extension,
+  ) async {
+    final safeExtension =
+        const {'jpg', 'jpeg', 'png', 'webp'}.contains(extension.toLowerCase())
+        ? extension.toLowerCase()
+        : 'jpg';
+    final path = '$staffId/${const Uuid().v4()}.$safeExtension';
+    await _db.storage
+        .from('staff-avatars')
+        .uploadBinary(
+          path,
+          Uint8List.fromList(bytes),
+          fileOptions: FileOptions(
+            contentType: safeExtension == 'png'
+                ? 'image/png'
+                : safeExtension == 'webp'
+                ? 'image/webp'
+                : 'image/jpeg',
+          ),
+        );
+    try {
+      await _setAvatarPath(staffId, path);
+    } catch (_) {
+      await _db.storage.from('staff-avatars').remove([path]);
+      rethrow;
+    }
+  }
+
+  Future<void> _setAvatarPath(String staffId, String? path) async {
+    final result = await _db.rpc<dynamic>(
+      'set_staff_avatar',
+      params: {'p_staff_id': staffId, 'p_avatar_path': path},
+    );
+    final oldPath = result is Map ? result['old_avatar_path'] as String? : null;
+    if (oldPath != null && oldPath != path) {
+      await _db.storage.from('staff-avatars').remove([oldPath]);
+    }
+  }
+
+  StaffMemberEntity _staffMember(
+    Map<String, dynamic> row, {
+    String? avatarUrl,
+  }) => StaffMemberEntity(
     id: row['id'] as String,
     fullName: row['full_name'] as String,
     email: row['email'] as String? ?? '',
@@ -115,5 +195,7 @@ class SupabaseStaffRepository implements StaffRepository {
         ? null
         : DateTime.parse(row['start_date'] as String),
     notes: row['notes'] as String? ?? '',
+    avatarPath: row['avatar_path'] as String?,
+    avatarUrl: avatarUrl,
   );
 }

@@ -33,6 +33,11 @@ abstract class LoanRepository {
   Future<List<LoanApplicationEntity>> applications();
   Future<List<LoanEntity>> loans();
   Future<List<LoanEntity>> loansForCustomer(String customerId);
+  Future<void> updateCustomerAvatar(
+    CustomerEntity customer, {
+    Uint8List? photoBytes,
+    String photoExtension = 'jpg',
+  });
   Future<List<LoanPaymentEntity>> payments();
   Future<DashboardTotals?> dashboard({
     required DateTime from,
@@ -41,6 +46,11 @@ abstract class LoanRepository {
     LoanCurrency? currency,
   });
   Future<LoanApplicationEntity> createApplication(NewApplication command);
+  Future<LoanApplicationEntity> reviseApplication(
+    String id,
+    NewApplication command,
+  );
+  Future<void> requestApplicationChanges(String id, String reason);
   Future<void> submitApplication(String applicationId);
   Future<void> reviewApplication(
     String applicationId, {

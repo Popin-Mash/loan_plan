@@ -9,6 +9,15 @@ String savedLoanDate(DateTime date) => Get.locale?.languageCode == 'km'
     ? DateFormat('dd/MM/yyyy').format(date)
     : DateFormat.yMMMd('en_US').format(date);
 
+String savedInstallmentState(InstallmentState state) => (switch (state) {
+  InstallmentState.upcoming => 'installment_upcoming',
+  InstallmentState.dueToday => 'due_today',
+  InstallmentState.overdue => 'overdue',
+  InstallmentState.partial => 'installment_partial',
+  InstallmentState.paidOnTime => 'installment_paid_on_time',
+  InstallmentState.paidLate => 'installment_paid_late',
+}).tr;
+
 class SavedLoanInstallment extends StatelessWidget {
   const SavedLoanInstallment({
     super.key,

@@ -1,0 +1,594 @@
+import 'dart:ui' show SemanticsRole;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:get/get.dart';
+import 'package:intl/intl.dart';
+
+import '../controllers/home_controller.dart';
+import '../controllers/locale_controller.dart';
+import '../models/entities.dart';
+import '../theme/app_theme.dart';
+
+String workflowText(String en, String km) =>
+    Get.locale?.languageCode == 'km' ? km : en;
+
+String workflowDate(DateTime date) =>
+    DateFormat('dd MMM yyyy', 'en_US').format(date);
+
+bool workflowDesktop(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  return width >= 920 &&
+      width >= 680 * (MediaQuery.textScalerOf(context).scale(16) / 16);
+}
+
+class WorkflowScaffold extends StatelessWidget {
+  const WorkflowScaffold({
+    super.key,
+    required this.section,
+    required this.body,
+    this.onSelect,
+  });
+
+  final int section;
+  final Widget body;
+  final ValueChanged<int>? onSelect;
+
+  static const _order = [0, 2, 1, 5, 3, 4];
+  static const _mobileOrder = [0, 2, 1, 3, 4];
+  static const _labels = [
+    'dashboard',
+    'applications',
+    'customers',
+    'collections',
+    'more',
+  ];
+  static const _mobileLabels = [
+    'Home',
+    'Loans',
+    'Customers',
+    'Collections',
+    'More',
+  ];
+  static const _assets = ['home', 'loans', 'customers', 'collections', 'more'];
+  static const _glyphs = [
+    Icons.home_outlined,
+    Icons.list_alt_outlined,
+    Icons.person_outline,
+    Icons.south_west,
+    Icons.settings_outlined,
+    Icons.check,
+  ];
+
+  void _select(int index) {
+    if (onSelect != null) {
+      onSelect!(index);
+      return;
+    }
+    final target =
+        index == 5 &&
+            Get.find<HomeController>().auth.currentUser.value?.role !=
+                StaffRole.manager
+        ? 1
+        : index;
+    Get.find<HomeController>().selectedTab.value = target;
+    Get.until((route) => route.settings.name == '/home' || route.isFirst);
+  }
+
+  String _label(int index) => index == 5
+      ? workflowText('Approvals', 'ការអនុម័ត')
+      : index == 0 && Get.locale?.languageCode == 'km'
+      ? 'ទំព័រដើម'
+      : _labels[index].tr;
+
+  Widget _side(BuildContext context, {bool desktop = false}) {
+    final selected = section;
+    final manager =
+        Get.isRegistered<HomeController>() &&
+        Get.find<HomeController>().auth.currentUser.value?.role ==
+            StaffRole.manager;
+    return ColoredBox(
+      color: AppColors.navy,
+      child: Semantics(
+        key: desktop ? const ValueKey('desktop-navigation') : null,
+        role: SemanticsRole.navigation,
+        child: FocusTraversalGroup(
+          child: ListView(
+            primary: false,
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+            children: [
+              const Text(
+                'សុខា / SOKHA',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'MICROFINANCE',
+                style: TextStyle(color: Colors.white, fontSize: 11),
+              ),
+              const SizedBox(height: 48),
+              for (final index in _order)
+                if (index != 5 || manager)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 13),
+                    child: Semantics(
+                      selected: selected == index,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          if (!desktop) Scaffold.of(context).closeDrawer();
+                          _select(index);
+                        },
+                        style:
+                            TextButton.styleFrom(
+                              alignment: AlignmentDirectional.centerStart,
+                              foregroundColor: Colors.white,
+                              backgroundColor: selected == index
+                                  ? AppColors.teal
+                                  : null,
+                              minimumSize: const Size(48, 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              textStyle: TextStyle(
+                                fontSize: 14,
+                                fontWeight: selected == index
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                              ),
+                            ).copyWith(
+                              side: WidgetStateProperty.resolveWith(
+                                (states) => BorderSide(
+                                  color: states.contains(WidgetState.focused)
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                ),
+                              ),
+                            ),
+                        icon: Icon(_glyphs[index], size: 14),
+                        label: Text(_label(index)),
+                      ),
+                    ),
+                  ),
+              const SizedBox(height: 9),
+              Text(
+                workflowText('Loan workspace', 'ការគ្រប់គ្រងឥណទាន'),
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+              ),
+              if (Get.isRegistered<HomeController>() &&
+                  Get.find<HomeController>().auth.currentUser.value?.id
+                          .startsWith('demo-') ==
+                      true) ...[
+                const SizedBox(height: 16),
+                const Text(
+                  'DEMO WORKSPACE\nFictional records only',
+                  style: TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navIcon(int index, {bool active = false}) {
+    final variant = active && index != 4 ? '_active' : '';
+    return SvgPicture.asset(
+      'assets/figma/${_assets[index]}$variant.svg',
+      excludeFromSemantics: true,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = workflowDesktop(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final drawer = !desktop && (width < 380 || scale > 1.15);
+    final tablet = !desktop && !drawer && width >= 680;
+    final mobileIndex = _mobileOrder.indexOf(section == 5 ? 1 : section);
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      appBar: desktop
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: drawer,
+              toolbarHeight: 76,
+              backgroundColor: AppColors.navy,
+              foregroundColor: Colors.white,
+              systemOverlayStyle: SystemUiOverlayStyle.light,
+              title: const Text(
+                'សុខា / SOKHA',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              actions: const [_LocaleButton(light: true), SizedBox(width: 16)],
+              bottom: tablet
+                  ? PreferredSize(
+                      preferredSize: const Size.fromHeight(58),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: Row(
+                          children: [
+                            for (final index in _mobileOrder)
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: () => _select(index),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    backgroundColor: section == index
+                                        ? AppColors.teal
+                                        : null,
+                                  ),
+                                  child: Text(
+                                    _label(index),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+      drawer: drawer
+          ? Drawer(
+              child: SafeArea(child: Builder(builder: _side)),
+            )
+          : null,
+      body: SafeArea(
+        top: desktop,
+        bottom: desktop || drawer || tablet,
+        child: Row(
+          children: [
+            if (desktop)
+              SizedBox(width: 220, child: _side(context, desktop: true)),
+            Expanded(
+              key: const ValueKey('home-content'),
+              child: Semantics(role: SemanticsRole.main, child: body),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: desktop || drawer || tablet
+          ? null
+          : NavigationBar(
+              selectedIndex: mobileIndex < 0 ? 0 : mobileIndex,
+              onDestinationSelected: (index) => _select(_mobileOrder[index]),
+              destinations: [
+                for (final index in _mobileOrder)
+                  NavigationDestination(
+                    icon: _navIcon(index),
+                    selectedIcon: _navIcon(index, active: true),
+                    label: _mobileLabels[index],
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+class _LocaleButton extends StatelessWidget {
+  const _LocaleButton({this.light = false});
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: Get.isRegistered<LocaleController>()
+        ? Get.find<LocaleController>().toggle
+        : null,
+    style: TextButton.styleFrom(
+      foregroundColor: light ? Colors.white : AppColors.ink,
+      textStyle: const TextStyle(fontSize: 12),
+    ),
+    child: Text(light ? workflowText('ខ្មែរ', 'EN') : 'ខ្មែរ ▾  |  EN'),
+  );
+}
+
+class WorkflowHeader extends StatelessWidget {
+  const WorkflowHeader({
+    super.key,
+    required this.title,
+    required this.caption,
+    this.subtitle,
+    this.action,
+  });
+  final String title;
+  final String caption;
+  final String? subtitle;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final desktop = workflowDesktop(context);
+    final user = Get.isRegistered<HomeController>()
+        ? Get.find<HomeController>().auth.currentUser.value
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (desktop)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'ការគ្រប់គ្រងឥណទាន / $caption',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                ),
+              ),
+              const _LocaleButton(),
+              if (user != null)
+                Text(
+                  user.role == StaffRole.manager
+                      ? workflowText('Manager', 'អ្នកគ្រប់គ្រង')
+                      : workflowText('Loan officer', 'មន្ត្រីឥណទាន'),
+                  style: const TextStyle(fontSize: 13),
+                ),
+            ],
+          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  headingLevel: 1,
+                  child: Text(
+                    title,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontSize: desktop ? 30 : 24,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle ?? '$caption  •  ${workflowDate(DateTime.now())}',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 13),
+                ),
+              ],
+            ),
+            ?action,
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class WorkflowPage extends StatelessWidget {
+  const WorkflowPage({
+    super.key,
+    required this.section,
+    required this.title,
+    required this.caption,
+    required this.children,
+    this.subtitle,
+  });
+  final int section;
+  final String title;
+  final String caption;
+  final String? subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = workflowDesktop(context);
+    return WorkflowScaffold(
+      section: section,
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 32 : 16,
+          desktop ? 16 : 16,
+          desktop ? 32 : 16,
+          32,
+        ),
+        children: [
+          WorkflowHeader(title: title, caption: caption, subtitle: subtitle),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class WorkflowPanel extends StatelessWidget {
+  const WorkflowPanel({
+    super.key,
+    required this.child,
+    this.color = Colors.white,
+    this.padding = 20,
+  });
+  final Widget child;
+  final Color color;
+  final double padding;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(padding: EdgeInsets.all(padding), child: child),
+  );
+}
+
+class WorkflowColumns extends StatelessWidget {
+  const WorkflowColumns({
+    super.key,
+    required this.children,
+    this.weights,
+    this.breakpoint = 680,
+  });
+  final List<Widget> children;
+  final List<int>? weights;
+  final double breakpoint;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final wide =
+          constraints.maxWidth >=
+          breakpoint * (MediaQuery.textScalerOf(context).scale(16) / 16);
+      return Flex(
+        direction: wide ? Axis.horizontal : Axis.vertical,
+        crossAxisAlignment: wide
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, child) in children.indexed) ...[
+            if (index > 0) const SizedBox(width: 12, height: 12),
+            if (wide)
+              Expanded(flex: weights?[index] ?? 1, child: child)
+            else
+              child,
+          ],
+        ],
+      );
+    },
+  );
+}
+
+class WorkflowTable extends StatelessWidget {
+  const WorkflowTable({
+    super.key,
+    required this.headers,
+    required this.rows,
+    this.onSelect,
+    this.selectedIndex,
+    this.onSort,
+    this.minimumWidth = 520,
+    this.rowHeight = 46,
+  });
+  final List<String> headers;
+  final List<List<String>> rows;
+  final ValueChanged<int>? onSelect;
+  final int? selectedIndex;
+  final VoidCallback? onSort;
+  final double minimumWidth;
+  final double rowHeight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+      final width = constraints.maxWidth
+          .clamp(minimumWidth * scale, double.infinity)
+          .toDouble();
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Container(
+          width: width,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            border: Border.all(color: AppColors.line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _row(headers, header: true),
+              for (final (index, row) in rows.indexed)
+                Material(
+                  color: index == selectedIndex
+                      ? AppColors.tealBackground
+                      : Colors.white,
+                  child: InkWell(
+                    onTap: onSelect == null ? null : () => onSelect!(index),
+                    child: _row(row),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _row(List<String> values, {bool header = false}) => Container(
+    decoration: BoxDecoration(
+      color: header ? AppColors.canvas : null,
+      border: const Border(bottom: BorderSide(color: AppColors.line)),
+    ),
+    constraints: BoxConstraints(minHeight: header ? 43 : rowHeight),
+    child: Row(
+      children: [
+        for (final (index, value) in values.indexed)
+          Expanded(
+            child: header && index == 0 && onSort != null
+                ? TextButton(
+                    onPressed: onSort,
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    child: Text(
+                      value,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      value,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: header ? AppColors.muted : AppColors.ink,
+                        fontWeight: header ? FontWeight.w700 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+          ),
+      ],
+    ),
+  );
+}
+
+class WorkflowButton extends StatelessWidget {
+  const WorkflowButton(
+    this.label, {
+    super.key,
+    this.onPressed,
+    this.primary = false,
+    this.color,
+    this.width = 180,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final bool primary;
+  final Color? color;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    style: FilledButton.styleFrom(
+      minimumSize: Size(width, 48),
+      backgroundColor: color ?? (primary ? AppColors.teal : Colors.white),
+      foregroundColor: primary || color != null ? Colors.white : AppColors.ink,
+    ),
+    onPressed: onPressed,
+    child: Text(label, textAlign: TextAlign.center),
+  );
+}

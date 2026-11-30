@@ -13,17 +13,25 @@ import '../models/entities.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
 import '../services/schedule_engine.dart';
+import '../theme/app_theme.dart';
 import '../widgets/application_schedule_preview.dart';
+import '../widgets/common.dart';
+import '../widgets/workflow.dart';
+import '../widgets/workflow_schedule.dart';
 
 class ApplicationFormPage extends StatefulWidget {
   const ApplicationFormPage({
     super.key,
     this.existingCustomer,
     this.startWithNewCustomer = false,
+    this.guided = false,
+    this.draft,
   });
 
   final CustomerEntity? existingCustomer;
   final bool startWithNewCustomer;
+  final bool guided;
+  final LoanApplicationEntity? draft;
 
   @override
   State<ApplicationFormPage> createState() => _ApplicationFormPageState();
@@ -47,6 +55,14 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
   DateTime birthDate = DateTime(1995, 1, 1);
   LatLng pin = const LatLng(11.5564, 104.9282);
   Uint8List? photo;
+  String photoExtension = 'jpg';
+  late int _step;
+  bool _pinSelected = false;
+  bool _consent = false;
+  LoanApplicationEntity? _saved;
+  LoanApplicationEntity? _draft;
+  CustomerEntity? _savedCustomer;
+  String? _workflowError;
 
   Map<String, CustomerEntity> get _customersById => {
     for (final customer in home.customers) customer.id: customer,
@@ -63,6 +79,17 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
     existing = _customerId != null && !widget.startWithNewCustomer;
     term.text = '12';
     _selectProduct(_productsById.values.firstOrNull);
+    _draft = widget.draft;
+    _step = _draft == null ? 0 : 2;
+    if (_draft case final draft?) {
+      final product = _productsById[draft.productId];
+      _selectProduct(product);
+      principal.text = draft.requestedPrincipal.toStringAsFixed(0);
+      term.text = '${draft.term}';
+      interestRate.text = PeriodicInterestRate.format(
+        draft.periodicRatePercent ?? product?.periodicRatePercent ?? 0,
+      );
+    }
   }
 
   @override
@@ -90,14 +117,49 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
 
   Future<void> _pickPhoto() async {
     try {
+      final source = await showModalBottomSheet<ImageSource>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: Text('application_take_photo'.tr),
+                onTap: () => Navigator.pop(context, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Choose from gallery'),
+                onTap: () => Navigator.pop(context, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (source == null || !mounted) return;
       final file = await ImagePicker().pickImage(
-        source: ImageSource.camera,
-        imageQuality: 75,
+        source: source,
+        imageQuality: 80,
         maxWidth: 1200,
+        maxHeight: 1200,
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
-      if (mounted) setState(() => photo = bytes);
+      if (bytes.length > 5 * 1024 * 1024) {
+        throw StateError('Choose a photo smaller than 5 MB.');
+      }
+      final rawExtension = file.name.split('.').last.toLowerCase();
+      if (mounted) {
+        setState(() {
+          photo = bytes;
+          photoExtension =
+              const {'jpg', 'jpeg', 'png', 'webp'}.contains(rawExtension)
+              ? rawExtension
+              : 'jpg';
+        });
+      }
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -108,7 +170,11 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
 
   Future<void> _pickMap() async {
     final result = await Get.toNamed(AppRoutes.mapPicker, arguments: pin);
-    if (mounted && result is LatLng) setState(() => pin = result);
+    if (mounted && result is LatLng)
+      setState(() {
+        pin = result;
+        _pinSelected = true;
+      });
   }
 
   Future<void> _pickBirthDate() async {
@@ -160,27 +226,64 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
     final selectedCustomer =
         widget.existingCustomer ?? _customersById[_customerId];
     if (selectedProduct == null || (existing && selectedCustomer == null)) {
+      if (widget.guided)
+        setState(() => _workflowError = 'application_choose_product'.tr);
       return;
     }
-    setState(() => busy = true);
+    final customer =
+        _savedCustomer ?? (existing ? selectedCustomer! : _buildNewCustomer());
+    final amount = double.tryParse(principal.text);
+    final installments = int.tryParse(term.text);
+    final rate = PeriodicInterestRate.tryParse(interestRate.text);
+    if (_validatePrincipal(principal.text) != null ||
+        amount == null ||
+        installments == null ||
+        installments < 1 ||
+        installments > 365 ||
+        rate == null) {
+      if (widget.guided)
+        setState(
+          () => _workflowError = workflowText(
+            'Check the loan terms before saving.',
+            'សូមពិនិត្យលក្ខខណ្ឌឥណទាន។',
+          ),
+        );
+      return;
+    }
+    setState(() {
+      busy = true;
+      _workflowError = null;
+    });
     try {
-      await home.repository.createApplication(
-        NewApplication(
-          customer: existing ? selectedCustomer! : _buildNewCustomer(),
-          productId: selectedProduct.id,
-          principal: double.parse(principal.text),
-          currency: currency,
-          term: int.parse(term.text),
-          periodicRatePercent: PeriodicInterestRate.tryParse(
-            interestRate.text,
-          )!,
-          submitNow: submit,
-          createCustomer: !existing,
-          photoBytes: photo,
-        ),
+      final command = NewApplication(
+        customer: customer,
+        productId: selectedProduct.id,
+        principal: amount,
+        currency: currency,
+        term: installments,
+        periodicRatePercent: rate,
+        submitNow: submit,
+        createCustomer: !existing && _draft == null,
+        photoBytes: photo,
+        photoExtension: photoExtension,
       );
+      final saved = _draft == null
+          ? await home.repository.createApplication(command)
+          : await home.repository.reviseApplication(_draft!.id, command);
       await home.load();
       if (!mounted) return;
+      if (widget.guided) {
+        setState(() {
+          _saved = saved;
+          if (!submit) _draft = saved;
+          _savedCustomer =
+              home.customers.firstWhereOrNull(
+                (item) => item.id == saved.customerId,
+              ) ??
+              customer;
+        });
+        return;
+      }
       Get.back<void>();
       Get.snackbar(
         'application_saved'.tr,
@@ -188,6 +291,10 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
       );
     } catch (exception) {
       if (!mounted) return;
+      if (widget.guided) {
+        setState(() => _workflowError = exception.toString());
+        return;
+      }
       Get.snackbar(
         'application_save_error'.tr,
         exception.toString(),
@@ -221,6 +328,7 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.guided) return _guided();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final border = OutlineInputBorder(
@@ -298,6 +406,736 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
       bottomNavigationBar: _actions(),
     );
   }
+
+  List<LoanInstallmentEntity> _guidedSchedule() {
+    final product = _productsById[_productId];
+    final amount = double.tryParse(principal.text);
+    final length = int.tryParse(term.text);
+    final rate = PeriodicInterestRate.tryParse(interestRate.text);
+    if (product == null ||
+        amount == null ||
+        _validatePrincipal(principal.text) != null ||
+        length == null ||
+        length < 1 ||
+        length > 365 ||
+        rate == null)
+      return [];
+    return ScheduleEngine.generate(
+      principal: amount,
+      term: length,
+      periodicRatePercent: rate,
+      frequency: product.frequency,
+      currency: currency,
+      disbursedAt: DateTime.now(),
+    );
+  }
+
+  Widget _guided() => Obx(() {
+    final customer =
+        _savedCustomer ??
+        widget.existingCustomer ??
+        (existing ? _customersById[_customerId] : null);
+    final product = _productsById[_productId];
+    if (_saved case final saved?) return _savedPage(saved, customer, product);
+    final (caption, title) = switch (_step) {
+      0 => ('Borrower details', 'ពាក្យស្នើសុំឥណទាន'),
+      1 => ('Location and photo', 'ទីតាំង និងរូបថត'),
+      2 => ('Loan terms', 'លក្ខខណ្ឌឥណទាន'),
+      _ => ('Review application', 'ពិនិត្យពាក្យស្នើសុំ'),
+    };
+    return Form(
+      key: formKey,
+      onChanged: () {
+        if (_step == 0 || _step == 2) setState(() {});
+      },
+      child: WorkflowPage(
+        section: 1,
+        title: workflowText(caption, title),
+        caption: caption,
+        children: [
+          Wrap(
+            spacing: 20,
+            runSpacing: 8,
+            children: [
+              for (final (index, label) in [
+                workflowText('Borrower details', 'ព័ត៌មានអ្នកខ្ចី'),
+                workflowText('Location and photo', 'ទីតាំង និងរូបថត'),
+                workflowText('Loan terms', 'លក្ខខណ្ឌ'),
+                workflowText('Review', 'ពិនិត្យ'),
+              ].indexed)
+                Semantics(
+                  selected: index == _step,
+                  child: Text(
+                    '${index < _step ? '✓' : ['①', '②', '③', '④'][index]} $label${index < 3 ? '   →' : ''}',
+                    style: const TextStyle(
+                      color: AppColors.teal,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          if (_draft?.status == ApplicationStatus.changesRequested) ...[
+            WorkflowPanel(
+              color: AppColors.warningBackground,
+              child: Text(
+                _draft?.rejectionReason ??
+                    applicationStatusText(_draft!.status),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          switch (_step) {
+            0 => _borrowerStep(),
+            1 => _locationStep(),
+            2 => _termsStep(product, customer),
+            _ => _reviewStep(customer, product),
+          },
+          if (_workflowError != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _workflowError!,
+              style: const TextStyle(color: AppColors.danger),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              if (_step > 0)
+                WorkflowButton(
+                  workflowText('← Back', '← ថយក្រោយ'),
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          _step = _draft != null && _step == 2 ? 0 : _step - 1;
+                          _workflowError = null;
+                        }),
+                ),
+              if (_step < 3)
+                WorkflowButton(
+                  'save_draft'.tr,
+                  onPressed: busy || (!existing && !_pinSelected)
+                      ? null
+                      : () => _save(false),
+                ),
+              WorkflowButton(
+                busy
+                    ? 'application_saving'.tr
+                    : switch (_step) {
+                        0 => workflowText('Continue →', 'បន្តទៅទីតាំង →'),
+                        1 => workflowText(
+                          'Continue to loan terms →',
+                          'បន្តទៅលក្ខខណ្ឌ →',
+                        ),
+                        2 => workflowText(
+                          'Review application →',
+                          'ពិនិត្យពាក្យ →',
+                        ),
+                        _ => '${'submit'.tr} →',
+                      },
+                primary: true,
+                onPressed: busy || (_step == 3 && !_consent)
+                    ? null
+                    : () {
+                        if (!_validateForm()) return;
+                        if (_step == 3) {
+                          _save(true);
+                          return;
+                        }
+                        if (_step == 1 &&
+                            !existing &&
+                            (!_pinSelected || photo == null)) {
+                          setState(
+                            () => _workflowError = workflowText(
+                              'Select a location and add a face photo.',
+                              'សូមកំណត់ទីតាំង និងបន្ថែមរូបថត។',
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() {
+                          _step = _step == 0 && existing ? 2 : _step + 1;
+                          _workflowError = null;
+                        });
+                      },
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  });
+
+  Widget _borrowerStep() {
+    final fixed = _savedCustomer ?? widget.existingCustomer;
+    if (fixed != null || existing) return _customerSection();
+    return WorkflowPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            workflowText('Borrower details', 'ព័ត៌មានអ្នកខ្ចី'),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            workflowText('* Required', '* តម្រូវឱ្យបំពេញ'),
+            style: const TextStyle(color: AppColors.muted),
+          ),
+          const SizedBox(height: 12),
+          WorkflowColumns(
+            breakpoint: 490,
+            children: [
+              _guidedField(name, 'application_full_name'.tr),
+              DropdownButtonFormField<String>(
+                initialValue: gender,
+                isExpanded: true,
+                decoration: _guidedDecoration('application_gender'.tr),
+                items: [
+                  for (final value in ['Female', 'Male', 'Other'])
+                    DropdownMenuItem(
+                      value: value,
+                      child: Text('gender_${value.toLowerCase()}'.tr),
+                    ),
+                ],
+                onChanged: (value) => setState(() => gender = value!),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          WorkflowColumns(
+            breakpoint: 490,
+            children: [
+              InkWell(
+                onTap: _pickBirthDate,
+                child: InputDecorator(
+                  decoration: _guidedDecoration('application_birth_date'.tr),
+                  child: Text('${workflowDate(birthDate)} ▾'),
+                ),
+              ),
+              InputDecorator(
+                decoration: _guidedDecoration(workflowText('Age', 'អាយុ')),
+                child: Text(
+                  '${_buildNewCustomer().ageOn(DateTime.now())} ${workflowText('years', 'ឆ្នាំ')} • ${workflowDate(DateTime.now())}',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          WorkflowColumns(
+            breakpoint: 490,
+            children: [
+              _guidedField(place, 'application_birth_place'.tr),
+              _guidedField(
+                phone,
+                'application_phone'.tr,
+                keyboard: TextInputType.phone,
+                validator: (value) =>
+                    (value ?? '').replaceAll(RegExp(r'\D'), '').length < 8
+                    ? workflowText(
+                        'Enter a valid phone number',
+                        'សូមបញ្ចូលលេខទូរស័ព្ទត្រឹមត្រូវ',
+                      )
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _guidedField(address, 'application_address'.tr),
+          if (!widget.startWithNewCustomer) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(() => existing = true),
+                child: Text('existing_customer'.tr),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _locationStep() => WorkflowColumns(
+    weights: const [64, 36],
+    children: [
+      WorkflowPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              workflowText('Current location *', 'ទីតាំងបច្ចុប្បន្ន *'),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            InputDecorator(
+              decoration: _guidedDecoration('application_address'.tr),
+              child: Text(address.text),
+            ),
+            const SizedBox(height: 12),
+            Material(
+              color: AppColors.tealBackground,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                onTap: _pickMap,
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  height: 280,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.location_on,
+                          color: AppColors.teal,
+                          size: 36,
+                        ),
+                        Text(
+                          'application_set_pin'.tr,
+                          style: const TextStyle(
+                            color: AppColors.teal,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _pinSelected
+                  ? '✓ ${pin.latitude.toStringAsFixed(4)}, ${pin.longitude.toStringAsFixed(4)}'
+                  : 'application_location'.tr,
+            ),
+          ],
+        ),
+      ),
+      WorkflowPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              workflowText('Face photo *', 'រូបថតមុខ *'),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            if (photo case final image?)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(
+                  image,
+                  width: 220,
+                  height: 220,
+                  fit: BoxFit.cover,
+                ),
+              )
+            else
+              Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  color: AppColors.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.person_outline,
+                  size: 56,
+                  color: AppColors.muted,
+                ),
+              ),
+            const SizedBox(height: 12),
+            WorkflowButton(
+              (photo == null
+                      ? 'application_take_photo'
+                      : 'application_retake_photo')
+                  .tr,
+              onPressed: _pickPhoto,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Assigned officer access only.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _termsStep(LoanProductEntity? product, CustomerEntity? customer) {
+    final rows = _guidedSchedule();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        WorkflowPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'application_loan_terms'.tr,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              WorkflowColumns(
+                breakpoint: 630,
+                children: [
+                  _guidedField(
+                    principal,
+                    'application_principal'.tr,
+                    keyboard: TextInputType.number,
+                    validator: _validatePrincipal,
+                  ),
+                  const InputDecorator(
+                    decoration: InputDecoration(labelText: 'Currency'),
+                    child: Text('KHR · Cambodian riel (៛)'),
+                  ),
+                  _guidedField(
+                    term,
+                    'application_term'.tr,
+                    keyboard: TextInputType.number,
+                    validator: (value) =>
+                        ((int.tryParse(value ?? '') ?? 0) < 1 ||
+                            (int.tryParse(value ?? '') ?? 0) > 365)
+                        ? 'application_term_invalid'.tr
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              WorkflowColumns(
+                breakpoint: 630,
+                children: [
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(_productsById.keys.join(',')),
+                    initialValue: product?.id,
+                    isExpanded: true,
+                    decoration: _guidedDecoration('application_product'.tr),
+                    items: [
+                      for (final entry in _productsById.values)
+                        DropdownMenuItem(
+                          value: entry.id,
+                          child: Text(entry.frequency.name.tr),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _selectProduct(_productsById[value])),
+                    validator: (value) =>
+                        value == null ? 'application_choose_product'.tr : null,
+                  ),
+                  InputDecorator(
+                    decoration: _guidedDecoration(
+                      workflowText('First due date', 'ថ្ងៃសងដំបូង'),
+                    ),
+                    child: Text(
+                      rows.isEmpty ? '—' : workflowDate(rows.first.dueDate),
+                    ),
+                  ),
+                  InputDecorator(
+                    decoration: _guidedDecoration(
+                      workflowText('Interest method', 'វិធីគណនាការប្រាក់'),
+                    ),
+                    child: Text(workflowText('Flat rate', 'អត្រាថេរ')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              WorkflowColumns(
+                breakpoint: 630,
+                children: [
+                  TextFormField(
+                    key: const Key('application-interest'),
+                    controller: interestRate,
+                    decoration: _guidedDecoration('interest_rate_label'.tr),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    validator: (value) =>
+                        PeriodicInterestRate.tryParse(value ?? '') == null
+                        ? 'interest_rate_invalid'.tr
+                        : null,
+                  ),
+                  InputDecorator(
+                    decoration: _guidedDecoration(
+                      workflowText('Rate period', 'រយៈពេលអត្រា'),
+                    ),
+                    child: Text(product?.frequency.name.tr ?? '—'),
+                  ),
+                  InputDecorator(
+                    decoration: _guidedDecoration(
+                      workflowText('Fees', 'កម្រៃសរុប'),
+                    ),
+                    child: const Text('KHR 0'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (rows.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          WorkflowPanel(
+            color: AppColors.tealBackground,
+            child: _termTotals(rows),
+          ),
+          const SizedBox(height: 24),
+          WorkflowSchedule(
+            items: rows,
+            currency: currency,
+            title: '${'schedule_preview'.tr} • All values KHR',
+            action: TextButton(
+              onPressed: () => _previewPdf(rows, product!, customer),
+              child: const Text('A4 / PDF preview'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _termTotals(List<LoanInstallmentEntity> rows) => WorkflowColumns(
+    breakpoint: 660,
+    children: [
+      for (final (label, amount) in [
+        (workflowText('Per installment', 'ក្នុងមួយគ្រា'), rows.first.totalDue),
+        (
+          'preview_interest_total'.tr,
+          rows.fold<double>(0, (sum, row) => sum + row.interestDue),
+        ),
+        (workflowText('Fees', 'កម្រៃសរុប'), 0.0),
+        (
+          'preview_payment_total'.tr,
+          rows.fold<double>(0, (sum, row) => sum + row.totalDue),
+        ),
+      ])
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              explicitMoney(amount, currency),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ],
+        ),
+    ],
+  );
+
+  Widget _reviewStep(CustomerEntity? customer, LoanProductEntity? product) {
+    final borrower = customer ?? _buildNewCustomer();
+    final rows = _guidedSchedule();
+    return WorkflowPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            borrower.fullName,
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '✓ Borrower details entered${_pinSelected ? '    ✓ Location selected' : ''}${photo != null ? '    ✓ Photo attached' : ''}',
+            style: const TextStyle(color: AppColors.success),
+          ),
+          const SizedBox(height: 12),
+          WorkflowColumns(
+            children: [
+              WorkflowPanel(
+                color: AppColors.canvas,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'application_customer'.tr,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${borrower.fullName}\n${'gender_${borrower.gender.toLowerCase()}'.tr} • ${borrower.ageOn(DateTime.now())} years\n${workflowDate(borrower.dateOfBirth)}\n'
+                      '${portfolioPhone(borrower, home.auth.currentUser.value)}',
+                    ),
+                  ],
+                ),
+              ),
+              WorkflowPanel(
+                color: AppColors.tealBackground,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'application_loan_terms'.tr,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '${explicitMoney(double.tryParse(principal.text) ?? 0, currency)} • ${product?.frequency.name.tr ?? ''} • ${term.text} installments',
+                    ),
+                    Text(
+                      'Flat interest: ${interestRate.text}% per installment',
+                    ),
+                    if (rows.isNotEmpty)
+                      Text(
+                        'First due ${workflowDate(rows.first.dueDate)}\n${'preview_payment_total'.tr} ${explicitMoney(rows.fold<double>(0, (sum, row) => sum + row.totalDue), currency)}',
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _consent,
+            controlAffinity: ListTileControlAffinity.leading,
+            onChanged: (value) => setState(() => _consent = value == true),
+            title: Text(
+              workflowText(
+                'I verified the details and obtained the borrower’s consent.',
+                'ខ្ញុំបានផ្ទៀងផ្ទាត់ព័ត៌មាន និងទទួលការយល់ព្រមពីអតិថិជន។',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _savedPage(
+    LoanApplicationEntity saved,
+    CustomerEntity? customer,
+    LoanProductEntity? product,
+  ) {
+    final submitted = saved.status == ApplicationStatus.submitted;
+    final caption = submitted ? 'Application submitted' : 'Draft saved';
+    return WorkflowPage(
+      section: 1,
+      title: workflowText(
+        caption,
+        submitted ? 'បានដាក់ស្នើពាក្យ' : 'បានរក្សាទុកព្រាង',
+      ),
+      caption: caption,
+      children: [
+        WorkflowPanel(
+          padding: 40,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                workflowText(
+                  '✓ $caption',
+                  submitted ? '✓ បានដាក់ស្នើដោយជោគជ័យ' : '✓ ព្រាងបានរក្សាទុក',
+                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.headlineLarge?.copyWith(color: AppColors.success),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '${saved.reference}  •  ${customer?.fullName ?? ''}',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                submitted
+                    ? '${explicitMoney(saved.requestedPrincipal, saved.currency)} • ${saved.term} installments • ${product?.frequency.name.tr ?? ''}\nNext: manager reviews the application before disbursement.'
+                    : 'Saved at ${DateFormat('HH:mm').format(DateTime.now())}.\nResume this application from the loan list.',
+              ),
+              const SizedBox(height: 12),
+              WorkflowButton(
+                submitted
+                    ? workflowText('Open application list →', 'បើកបញ្ជីពាក្យ →')
+                    : workflowText('Continue draft →', 'បន្តពាក្យព្រាង →'),
+                primary: true,
+                onPressed: submitted
+                    ? () {
+                        home.selectedTab.value = 1;
+                        Get.back<void>();
+                      }
+                    : () => setState(() {
+                        _saved = null;
+                        existing = true;
+                        _customerId = saved.customerId;
+                        _step = 2;
+                      }),
+              ),
+              const SizedBox(height: 12),
+              WorkflowButton(
+                submitted || customer == null
+                    ? workflowText('Back to dashboard', 'ត្រឡប់ទំព័រដើម')
+                    : workflowText(
+                        'View customer profile',
+                        'មើលប្រវត្តិអតិថិជន',
+                      ),
+                onPressed: submitted || customer == null
+                    ? () {
+                        home.selectedTab.value = 0;
+                        Get.back<void>();
+                      }
+                    : () => Get.offNamed<void>(
+                        AppRoutes.customerLoanHistory,
+                        arguments: customer,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _previewPdf(
+    List<LoanInstallmentEntity> rows,
+    LoanProductEntity product,
+    CustomerEntity? customer,
+  ) {
+    final borrower = customer ?? _buildNewCustomer();
+    final preview = LoanEntity(
+      id: '',
+      reference: _draft?.reference ?? 'DRAFT',
+      applicationId: _draft?.id ?? '',
+      customerId: borrower.id,
+      productName: product.name,
+      frequency: product.frequency,
+      currency: currency,
+      principal: double.parse(principal.text),
+      term: rows.length,
+      periodicRatePercent: PeriodicInterestRate.tryParse(interestRate.text)!,
+      disbursedAt: DateTime.now(),
+      disbursedBy: '',
+      installments: rows,
+    );
+    openWorkflowPdf(preview, borrower);
+  }
+
+  InputDecoration _guidedDecoration(String label) => InputDecoration(
+    labelText: label,
+    floatingLabelBehavior: FloatingLabelBehavior.always,
+    errorMaxLines: 3,
+  );
+
+  Widget _guidedField(
+    TextEditingController controller,
+    String label, {
+    TextInputType? keyboard,
+    FormFieldValidator<String>? validator,
+  }) => TextFormField(
+    controller: controller,
+    enabled: !busy,
+    keyboardType: keyboard,
+    decoration: _guidedDecoration('$label *'),
+    validator:
+        validator ??
+        (value) =>
+            (value ?? '').trim().isEmpty ? 'application_required'.tr : null,
+  );
 
   Widget _customerSection() {
     if (widget.existingCustomer case final repeat?) {

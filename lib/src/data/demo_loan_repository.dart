@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:uuid/uuid.dart';
 
 import '../models/entities.dart';
@@ -185,6 +187,31 @@ class DemoLoanRepository implements LoanRepository {
       });
 
   @override
+  Future<void> updateCustomerAvatar(
+    CustomerEntity customer, {
+    Uint8List? photoBytes,
+    String photoExtension = 'jpg',
+  }) async {
+    final index = _customers.indexWhere((item) => item.id == customer.id);
+    if (index < 0) throw StateError('Customer not found.');
+    final old = _customers[index];
+    _customers[index] = CustomerEntity(
+      id: old.id,
+      fullName: old.fullName,
+      gender: old.gender,
+      dateOfBirth: old.dateOfBirth,
+      placeOfBirth: old.placeOfBirth,
+      address: old.address,
+      phone: old.phone,
+      latitude: old.latitude,
+      longitude: old.longitude,
+      officerId: old.officerId,
+      photoPath: photoBytes == null ? null : 'demo-avatar',
+      photoBytes: photoBytes,
+    );
+  }
+
+  @override
   Future<List<LoanPaymentEntity>> payments() async =>
       List.unmodifiable(_payments);
 
@@ -224,7 +251,23 @@ class DemoLoanRepository implements LoanRepository {
       throw ArgumentError.value(rate, 'periodicRatePercent', 'Invalid rate');
     }
     if (_customers.every((item) => item.id != command.customer.id)) {
-      _customers.add(command.customer);
+      final customer = command.customer;
+      _customers.add(
+        CustomerEntity(
+          id: customer.id,
+          fullName: customer.fullName,
+          gender: customer.gender,
+          dateOfBirth: customer.dateOfBirth,
+          placeOfBirth: customer.placeOfBirth,
+          address: customer.address,
+          phone: customer.phone,
+          latitude: customer.latitude,
+          longitude: customer.longitude,
+          officerId: customer.officerId,
+          photoPath: command.photoBytes == null ? null : 'demo-avatar',
+          photoBytes: command.photoBytes,
+        ),
+      );
     }
     final app = LoanApplicationEntity(
       id: _uuid.v4(),
@@ -239,11 +282,73 @@ class DemoLoanRepository implements LoanRepository {
       status: command.submitNow
           ? ApplicationStatus.submitted
           : ApplicationStatus.draft,
+      submittedAt: command.submitNow ? DateTime.now() : null,
       officerId: AuthService.instance.currentUser.value?.id ?? 'demo-officer',
       createdAt: DateTime.now(),
     );
     _applications.insert(0, app);
     return app;
+  }
+
+  @override
+  Future<LoanApplicationEntity> reviseApplication(
+    String id,
+    NewApplication command,
+  ) async {
+    final app = _applications.firstWhere((item) => item.id == id);
+    final staffId = AuthService.instance.currentUser.value?.id;
+    if (staffId != app.officerId ||
+        (app.status != ApplicationStatus.draft &&
+            app.status != ApplicationStatus.changesRequested)) {
+      throw StateError('Application is not editable by this staff member.');
+    }
+    final rate = command.periodicRatePercent;
+    if (command.currency != LoanCurrency.khr ||
+        command.term < 1 ||
+        command.term > 365 ||
+        !command.principal.isFinite ||
+        command.principal <= 0 ||
+        command.principal >= 1e16 ||
+        command.principal != command.principal.roundToDouble() ||
+        rate == null ||
+        !PeriodicInterestRate.isValid(rate) ||
+        !_products.any((item) => item.id == command.productId)) {
+      throw ArgumentError('Invalid loan terms.');
+    }
+    app
+      ..productId = command.productId
+      ..requestedPrincipal = command.principal
+      ..term = command.term
+      ..periodicRatePercent = rate;
+    if (command.submitNow) {
+      app
+        ..status = ApplicationStatus.submitted
+        ..submittedAt = DateTime.now()
+        ..reviewedAt = null
+        ..reviewedBy = null
+        ..rejectionReason = null;
+    }
+    return app;
+  }
+
+  @override
+  Future<void> requestApplicationChanges(String id, String reason) async {
+    _requireManager();
+    final app = _applications.firstWhere((item) => item.id == id);
+    if (app.status != ApplicationStatus.submitted &&
+        app.status != ApplicationStatus.underReview) {
+      throw StateError(
+        'Only submitted applications can be returned for changes.',
+      );
+    }
+    final message = reason.trim();
+    if (message.isEmpty || message.length > 1000)
+      throw ArgumentError('A review reason is required.');
+    app
+      ..status = ApplicationStatus.changesRequested
+      ..reviewedBy = AuthService.instance.currentUser.value!.id
+      ..reviewedAt = DateTime.now()
+      ..rejectionReason = message;
   }
 
   @override
@@ -253,6 +358,7 @@ class DemoLoanRepository implements LoanRepository {
       throw StateError('Only draft applications can be submitted.');
     }
     app.status = ApplicationStatus.submitted;
+    app.submittedAt = DateTime.now();
   }
 
   @override

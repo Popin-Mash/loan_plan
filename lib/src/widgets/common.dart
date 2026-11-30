@@ -3,7 +3,6 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 
 import '../models/entities.dart';
-import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 
 String money(double value, LoanCurrency currency) =>
@@ -22,11 +21,9 @@ class CustomerPortrait extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final manager =
-        AuthService.instance.currentUser.value?.role == StaffRole.manager;
     final photoUrl = customer.photoUrl;
-    final ImageProvider? image = manager
-        ? null
+    final ImageProvider? image = customer.photoBytes != null
+        ? MemoryImage(customer.photoBytes!)
         : photoUrl != null
         ? NetworkImage(photoUrl)
         : null;
@@ -43,6 +40,46 @@ class CustomerPortrait extends StatelessWidget {
             fontWeight: FontWeight.w700,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class StaffPortrait extends StatelessWidget {
+  const StaffPortrait(this.member, {super.key, required this.size});
+
+  final StaffMemberEntity member;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = member.avatarUrl;
+    final ImageProvider? image = member.avatarBytes != null
+        ? MemoryImage(member.avatarBytes!)
+        : url != null
+        ? NetworkImage(url)
+        : null;
+    final activeColor = member.isActive ? AppColors.teal : AppColors.muted;
+    return Semantics(
+      image: image != null,
+      label: '${member.fullName} profile photo',
+      child: CircleAvatar(
+        radius: size / 2,
+        backgroundColor: member.isActive
+            ? AppColors.tealBackground
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
+        foregroundImage: image,
+        onForegroundImageError: image == null ? null : (_, _) {},
+        child: image == null
+            ? Text(
+                member.fullName.characters.firstOrNull?.toUpperCase() ?? '?',
+                style: TextStyle(
+                  color: activeColor,
+                  fontWeight: FontWeight.w700,
+                  fontSize: size * .36,
+                ),
+              )
+            : null,
       ),
     );
   }
