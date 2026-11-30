@@ -251,7 +251,7 @@ class WorkflowScaffold extends StatelessWidget {
         child: Row(
           children: [
             if (desktop)
-              SizedBox(width: 220, child: _side(context, desktop: true)),
+              SizedBox(width: 160, child: _side(context, desktop: true)),
             Expanded(
               key: const ValueKey('home-content'),
               child: Semantics(role: SemanticsRole.main, child: body),

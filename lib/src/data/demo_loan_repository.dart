@@ -57,6 +57,7 @@ class DemoLoanRepository implements LoanRepository {
         latitude: 11.5564,
         longitude: 104.9282,
         officerId: 'demo-officer',
+        photoPath: 'asset:assets/figma/borrower_1.png',
       ),
       CustomerEntity(
         id: 'customer-dara',
@@ -69,6 +70,7 @@ class DemoLoanRepository implements LoanRepository {
         latitude: 11.9934,
         longitude: 105.4635,
         officerId: 'demo-officer',
+        photoPath: 'asset:assets/figma/borrower_2.png',
       ),
       CustomerEntity(
         id: 'customer-sreyneang',
@@ -81,6 +83,7 @@ class DemoLoanRepository implements LoanRepository {
         latitude: 13.3633,
         longitude: 103.8564,
         officerId: 'demo-officer',
+        photoPath: 'asset:assets/figma/borrower_3.png',
       ),
     ];
     _customers.addAll(people);

@@ -63,9 +63,14 @@ void main() {
 
     const desktopNavigation = ValueKey('desktop-navigation');
     expect(find.byKey(desktopNavigation), findsOneWidget);
+    expect(tester.getSize(find.byKey(desktopNavigation)).width, 160);
     expect(
       tester.getTopLeft(find.text('Total disbursed')).dy,
       closeTo(tester.getTopLeft(find.text('Outstanding principal')).dy, 1),
+    );
+    expect(
+      tester.getTopLeft(find.text('Collected on report date')).dy,
+      greaterThan(tester.getTopLeft(find.text('Total disbursed')).dy),
     );
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
@@ -113,6 +118,33 @@ void main() {
     );
     expect(find.text('KHR · Cambodian riel'), findsOneWidget);
     expect(controller.currencyFilter.value, LoanCurrency.khr);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('mobile dashboard shows a follow-up action after the trend', (
+    tester,
+  ) async {
+    final controller = await openDashboard(tester, size: const Size(390, 850));
+    final dashboard = find.byKey(const PageStorageKey('dashboard-scroll'));
+    final followUp = find.textContaining('Follow up');
+
+    await tester.scrollUntilVisible(
+      followUp,
+      240,
+      scrollable: find.descendant(
+        of: dashboard,
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(followUp, findsOneWidget);
+    expect(
+      tester.getTopLeft(followUp).dy,
+      greaterThan(tester.getTopLeft(find.text('Scheduled and collected')).dy),
+    );
+    await tester.tap(find.textContaining('View collections'));
+    expect(controller.selectedTab.value, 3);
     expect(tester.takeException(), isNull);
   });
 

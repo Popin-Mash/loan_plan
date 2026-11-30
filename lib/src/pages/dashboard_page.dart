@@ -271,7 +271,7 @@ class DashboardPage extends GetView<HomeController> {
                   SizedBox(height: wide ? 24 : 16),
                   _DashboardGrid(
                     minItemWidth: tablet ? 250 : 215,
-                    maxColumns: tablet ? 2 : 4,
+                    maxColumns: 2,
                     children: [
                       _MetricCard(
                         title: 'total_disbursed'.tr,
@@ -300,129 +300,108 @@ class DashboardPage extends GetView<HomeController> {
                     ],
                   ),
                   SizedBox(height: wide ? 24 : 16),
-                  WorkflowColumns(
-                    weights: const [63, 37],
-                    breakpoint: 680,
-                    children: [
-                      _TrendCard(
-                        trend: chart,
-                        currency: chartCurrency,
-                        bars: wide,
+                  _TrendCard(trend: chart, currency: chartCurrency, bars: wide),
+                  if (!wide && firstOverdue != null && borrower != null) ...[
+                    const SizedBox(height: 16),
+                    _Panel(
+                      color: AppColors.warningBackground,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '${workflowText('! Follow up', '! ត្រូវតាមដាន')} • '
+                            '${'days_overdue'.trParams({'count': '${firstOverdue.$2.daysLate(today)}'})}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: AppColors.warning,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '${borrower.fullName} • '
+                            '${explicitMoney(firstOverdue.$2.balance, firstOverdue.$1.currency)}',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          FilledButton(
+                            onPressed: () => controller.selectedTab.value = 3,
+                            child: Text('${'view_collections'.tr} →'),
+                          ),
+                        ],
                       ),
-                      _Panel(
-                        color: wide
-                            ? AppColors.tealBackground
-                            : AppColors.warningBackground,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              'needs_attention'.tr,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'overdue_count'.trParams({
-                                'count': '${overdue.length}',
-                              }),
-                            ),
-                            if (firstOverdue != null && borrower != null)
+                    ),
+                  ],
+                  if (wide) ...[
+                    const SizedBox(height: 24),
+                    WorkflowPanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
                               Text(
-                                '${borrower.fullName} • ${explicitMoney(firstOverdue.$2.balance, firstOverdue.$1.currency)}',
-                              ),
-                            const SizedBox(height: 8),
-                            Text('due_on_report_date'.tr, style: secondaryText),
-                            for (final currency in currencies)
-                              Text(
-                                explicitMoney(
-                                  totals.dueToday[currency] ?? 0,
-                                  currency,
+                                workflowText(
+                                  'Overdue installments',
+                                  'ការសងហួសកំណត់',
                                 ),
-                              ),
-                            const SizedBox(height: 12),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: WorkflowButton(
-                                '${'view_collections'.tr} →',
-                                primary: true,
+                                style: theme.textTheme.titleLarge,
+                              ).asHeading(),
+                              TextButton(
                                 onPressed: () =>
                                     controller.selectedTab.value = 3,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  WorkflowPanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              workflowText(
-                                'Overdue installments',
-                                'ការសងហួសកំណត់',
-                              ),
-                              style: theme.textTheme.titleLarge,
-                            ).asHeading(),
-                            TextButton(
-                              onPressed: () => controller.selectedTab.value = 3,
-                              child: Text(
-                                workflowText('View all →', 'មើលទាំងអស់ →'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        if (overdue.isEmpty)
-                          Text('empty'.tr)
-                        else if (wide)
-                          WorkflowTable(
-                            headers: [
-                              'customers'.tr,
-                              'applications'.tr,
-                              workflowText('Due date', 'ថ្ងៃកំណត់'),
-                              'remaining_amount'.tr,
-                              'overdue'.tr,
-                            ],
-                            rows: [
-                              for (final (loan, item) in overdue.take(2))
-                                [
-                                  controller.customers
-                                          .firstWhereOrNull(
-                                            (entry) =>
-                                                entry.id == loan.customerId,
-                                          )
-                                          ?.fullName ??
-                                      loan.customerId,
-                                  loan.reference,
-                                  workflowDate(item.dueDate),
-                                  explicitMoney(item.balance, loan.currency),
-                                  'days_overdue'.trParams({
-                                    'count': '${item.daysLate(today)}',
-                                  }),
-                                ],
-                            ],
-                          )
-                        else
-                          for (final (loan, item) in overdue.take(2))
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: WorkflowPanel(
-                                color: AppColors.canvas,
                                 child: Text(
-                                  '${controller.customers.firstWhereOrNull((entry) => entry.id == loan.customerId)?.fullName ?? loan.reference} • ${explicitMoney(item.balance, loan.currency)}',
+                                  workflowText('View all →', 'មើលទាំងអស់ →'),
                                 ),
                               ),
-                            ),
-                      ],
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (overdue.isEmpty)
+                            Text('empty'.tr)
+                          else if (wide)
+                            WorkflowTable(
+                              headers: [
+                                'customers'.tr,
+                                'applications'.tr,
+                                workflowText('Due date', 'ថ្ងៃកំណត់'),
+                                'remaining_amount'.tr,
+                                'overdue'.tr,
+                              ],
+                              rows: [
+                                for (final (loan, item) in overdue.take(2))
+                                  [
+                                    controller.customers
+                                            .firstWhereOrNull(
+                                              (entry) =>
+                                                  entry.id == loan.customerId,
+                                            )
+                                            ?.fullName ??
+                                        loan.customerId,
+                                    loan.reference,
+                                    workflowDate(item.dueDate),
+                                    explicitMoney(item.balance, loan.currency),
+                                    'days_overdue'.trParams({
+                                      'count': '${item.daysLate(today)}',
+                                    }),
+                                  ],
+                              ],
+                            )
+                          else
+                            for (final (loan, item) in overdue.take(2))
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: WorkflowPanel(
+                                  color: AppColors.canvas,
+                                  child: Text(
+                                    '${controller.customers.firstWhereOrNull((entry) => entry.id == loan.customerId)?.fullName ?? loan.reference} • ${explicitMoney(item.balance, loan.currency)}',
+                                  ),
+                                ),
+                              ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ],
             ),

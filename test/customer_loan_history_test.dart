@@ -128,7 +128,11 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Loan history (2)'), 180);
+      await tester.scrollUntilVisible(
+        find.text('Loan history (2)'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Loan history (2)'), findsOneWidget);
     },
   );

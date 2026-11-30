@@ -22,10 +22,15 @@ class CustomerPortrait extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final photoUrl = customer.photoUrl;
+    final photoAsset = customer.photoPath?.startsWith('asset:') == true
+        ? customer.photoPath!.substring('asset:'.length)
+        : null;
     final ImageProvider? image = customer.photoBytes != null
         ? MemoryImage(customer.photoBytes!)
         : photoUrl != null
         ? NetworkImage(photoUrl)
+        : photoAsset != null
+        ? AssetImage(photoAsset)
         : null;
     return ExcludeSemantics(
       child: CircleAvatar(
