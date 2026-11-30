@@ -15,6 +15,14 @@ class DemoStaffRepository implements StaffRepository {
         isActive: true,
         createdAt: now,
         updatedAt: now,
+        employeeCode: 'EMP-001',
+        phone: '012 345 678',
+        gender: 'female',
+        dateOfBirth: DateTime(1990, 6, 15),
+        nationalId: 'ID-900615',
+        address: 'Phnom Penh, Cambodia',
+        jobTitle: 'Branch Manager',
+        startDate: DateTime(2022, 1, 10),
       ),
       StaffMemberEntity(
         id: 'demo-officer',
@@ -24,12 +32,20 @@ class DemoStaffRepository implements StaffRepository {
         isActive: true,
         createdAt: now,
         updatedAt: now,
+        employeeCode: 'EMP-002',
+        phone: '097 555 0132',
+        gender: 'male',
+        dateOfBirth: DateTime(1996, 3, 8),
+        address: 'Kandal, Cambodia',
+        jobTitle: 'Loan Officer',
+        startDate: DateTime(2024, 5, 1),
       ),
     ]);
   }
 
   static const _uuid = Uuid();
   final _members = <StaffMemberEntity>[];
+  int _nextEmployeeNumber = 3;
 
   @override
   Future<List<StaffMemberEntity>> list() async => List.unmodifiable(_members);
@@ -49,15 +65,25 @@ class DemoStaffRepository implements StaffRepository {
       throw StateError('An employee with this email already exists.');
     }
     final now = DateTime.now();
+    final employeeNumber = _nextEmployeeNumber++;
     _members.add(
       StaffMemberEntity(
         id: _uuid.v4(),
         fullName: member.fullName.trim(),
         email: member.email.trim().toLowerCase(),
         role: member.role,
-        isActive: true,
+        isActive: member.isActive,
         createdAt: now,
         updatedAt: now,
+        employeeCode: 'EMP-${employeeNumber.toString().padLeft(3, '0')}',
+        phone: member.phone.trim(),
+        gender: member.gender,
+        dateOfBirth: member.dateOfBirth,
+        nationalId: member.nationalId.trim(),
+        address: member.address.trim(),
+        jobTitle: member.jobTitle.trim(),
+        startDate: member.startDate,
+        notes: member.notes.trim(),
       ),
     );
   }
@@ -66,6 +92,13 @@ class DemoStaffRepository implements StaffRepository {
   Future<void> update(String id, StaffMemberChanges changes) async {
     final index = _members.indexWhere((item) => item.id == id);
     if (index < 0) throw StateError('Employee not found.');
+    if (_members.any(
+      (item) =>
+          item.id != id &&
+          item.email.toLowerCase() == changes.email.trim().toLowerCase(),
+    )) {
+      throw StateError('An employee with this email already exists.');
+    }
     final old = _members[index];
     _members[index] = StaffMemberEntity(
       id: old.id,
@@ -75,6 +108,15 @@ class DemoStaffRepository implements StaffRepository {
       isActive: changes.isActive,
       createdAt: old.createdAt,
       updatedAt: DateTime.now(),
+      employeeCode: old.employeeCode,
+      phone: changes.phone.trim(),
+      gender: changes.gender,
+      dateOfBirth: changes.dateOfBirth,
+      nationalId: changes.nationalId.trim(),
+      address: changes.address.trim(),
+      jobTitle: changes.jobTitle.trim(),
+      startDate: changes.startDate,
+      notes: changes.notes.trim(),
     );
   }
 

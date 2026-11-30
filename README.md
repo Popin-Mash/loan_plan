@@ -1,8 +1,8 @@
 # Loan Plan · ប្រព័ន្ធឥណទាន
 
 An Android-first Flutter/GetX loan origination and collections app for Cambodia.
-It runs immediately with fictional offline data, or against Supabase Auth,
-Postgres, Storage, and transactional RPCs.
+It uses Supabase Auth, Postgres, Storage, and transactional RPCs. A fictional
+portfolio is available on the local Supabase stack.
 
 ## What is included
 
@@ -36,18 +36,25 @@ values take precedence over `.env` values.
 Use `APP_ENV=local` only for an HTTP local Supabase endpoint. Production and
 hosted development endpoints must use HTTPS.
 
-## Run immediately in demo mode
+## Run in Chrome with .env
 
-Requirements: Flutter 3.41+ and an Android SDK/emulator.
+Use Flutter 3.41+ and Chrome. From the project directory, run:
 
 ```powershell
 flutter pub get
-flutter run
+flutter run -d chrome
 ```
 
-Sign in with `officer@demo.kh` or `manager@demo.kh`; any password works in demo
-mode. Use the manager account to approve and disburse. Demo data includes all
-three frequencies and a partial payment.
+Sign in with a staff account from the Supabase project configured in `.env`.
+For a release build, pass `.env` at build time so configuration is still
+available on hosts that block requests for dotfiles.
+
+```powershell
+flutter build web --dart-define-from-file=.env
+```
+
+The browser can read bundled client settings. Use the Supabase publishable key
+and an HTTP-referrer-restricted Maps key when Maps is configured.
 
 ## Run with a local Supabase database
 

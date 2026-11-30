@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'src/app.dart';
@@ -15,27 +15,17 @@ import 'src/services/auth_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   GoogleFonts.config.allowRuntimeFetching = true;
-  if (AppConfig.requiresSupabase && !AppConfig.hasSupabase) {
-    runApp(const _InvalidDatabaseConfiguration());
-    return;
-  }
-  try {
-    await dotenv.load(fileName: '.env');
-  } catch (_) {
-    debugPrint('No .env file found. Using environment variables instead.');
-  }
+  await dotenv.load(fileName: '.env', isOptional: true);
 
-  if (AppConfig.requiresSupabase && !AppConfig.hasSupabase) {
+  if (!AppConfig.hasSupabase) {
     runApp(const _InvalidDatabaseConfiguration());
     return;
   }
 
-  if (AppConfig.hasSupabase) {
-    await Supabase.initialize(
-      url: AppConfig.supabaseUrl,
-      publishableKey: AppConfig.supabasePublishableKey,
-    );
-  }
+  await Supabase.initialize(
+    url: AppConfig.supabaseUrl,
+    publishableKey: AppConfig.supabasePublishableKey,
+  );
 
   Get.put(AuthService(), permanent: true);
   Get.put<LoanRepository>(SupabaseLoanRepository(), permanent: true);
@@ -55,7 +45,8 @@ class _InvalidDatabaseConfiguration extends StatelessWidget {
             padding: EdgeInsets.all(24),
             child: Text(
               'Database configuration is incomplete.\n'
-              'Set a valid SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, then restart.',
+              'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in .env, '
+              'or pass a configuration file with --dart-define-from-file.',
               textAlign: TextAlign.center,
             ),
           ),

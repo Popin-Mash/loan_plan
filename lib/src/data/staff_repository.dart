@@ -6,12 +6,30 @@ class NewStaffMember {
     required this.email,
     required this.password,
     required this.role,
+    this.phone = '',
+    this.gender = '',
+    this.dateOfBirth,
+    this.nationalId = '',
+    this.address = '',
+    this.jobTitle = '',
+    this.startDate,
+    this.notes = '',
+    this.isActive = true,
   });
 
   final String fullName;
   final String email;
   final String password;
   final StaffRole role;
+  final String phone;
+  final String gender;
+  final DateTime? dateOfBirth;
+  final String nationalId;
+  final String address;
+  final String jobTitle;
+  final DateTime? startDate;
+  final String notes;
+  final bool isActive;
 }
 
 class StaffMemberChanges {
@@ -21,6 +39,14 @@ class StaffMemberChanges {
     required this.role,
     required this.isActive,
     this.password = '',
+    this.phone = '',
+    this.gender = '',
+    this.dateOfBirth,
+    this.nationalId = '',
+    this.address = '',
+    this.jobTitle = '',
+    this.startDate,
+    this.notes = '',
   });
 
   final String fullName;
@@ -28,6 +54,14 @@ class StaffMemberChanges {
   final StaffRole role;
   final bool isActive;
   final String password;
+  final String phone;
+  final String gender;
+  final DateTime? dateOfBirth;
+  final String nationalId;
+  final String address;
+  final String jobTitle;
+  final DateTime? startDate;
+  final String notes;
 }
 
 abstract class StaffRepository {

@@ -102,6 +102,68 @@ void main() {
     expect(find.text('Save draft').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('product and customer selections survive refreshed records', (
+    tester,
+  ) async {
+    await openForm(tester, size: const Size(1280, 900));
+    final home = Get.find<HomeController>();
+    final product = home.products.first;
+    final customer = home.customers.first;
+    final rate = find.byKey(const Key('application-interest'));
+    await tester.enterText(rate, '1.25');
+
+    home.products.assignAll([
+      LoanProductEntity(
+        id: product.id,
+        name: 'Updated daily product',
+        frequency: product.frequency,
+        defaultTerm: product.defaultTerm,
+        periodicRatePercent: 0.5,
+      ),
+      ...home.products.skip(1),
+    ]);
+    home.customers.assignAll([
+      CustomerEntity(
+        id: customer.id,
+        fullName: 'Updated customer name',
+        gender: customer.gender,
+        dateOfBirth: customer.dateOfBirth,
+        placeOfBirth: customer.placeOfBirth,
+        address: customer.address,
+        phone: customer.phone,
+        latitude: customer.latitude,
+        longitude: customer.longitude,
+        officerId: customer.officerId,
+      ),
+      ...home.customers.skip(1),
+    ]);
+    tester.view.physicalSize = const Size(1200, 850);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Updated daily product'), findsWidgets);
+    expect(find.text('Updated customer name'), findsWidgets);
+    expect(tester.widget<TextFormField>(rate).controller!.text, '1.25');
+
+    await tester.tap(
+      find.textContaining('Updated daily product').hitTestable(),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Weekly Trade').hitTestable(), findsOneWidget);
+
+    home.products.removeWhere((entry) => entry.id == product.id);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Weekly Trade').hitTestable(), findsNothing);
+    final preview = find.text('Preview repayment schedule');
+    await tester.ensureVisible(preview);
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Updated daily product'), findsNothing);
+    expect(find.text('Select a loan product'), findsOneWidget);
+    expect(find.text('Schedule preview'), findsNothing);
+  });
+
   testWidgets('320px Khmer form and preview reflow at 200% text', (
     tester,
   ) async {

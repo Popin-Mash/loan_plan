@@ -40,21 +40,29 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
   final term = TextEditingController();
   final interestRate = TextEditingController();
   bool existing = true, busy = false;
-  CustomerEntity? customer;
-  LoanProductEntity? product;
+  String? _customerId;
+  String? _productId;
   LoanCurrency currency = LoanCurrency.khr;
   String gender = 'Female';
   DateTime birthDate = DateTime(1995, 1, 1);
   LatLng pin = const LatLng(11.5564, 104.9282);
   Uint8List? photo;
 
+  Map<String, CustomerEntity> get _customersById => {
+    for (final customer in home.customers) customer.id: customer,
+  };
+
+  Map<String, LoanProductEntity> get _productsById => {
+    for (final product in home.products) product.id: product,
+  };
+
   @override
   void initState() {
     super.initState();
-    customer = widget.existingCustomer ?? home.customers.firstOrNull;
-    existing = customer != null && !widget.startWithNewCustomer;
+    _customerId = widget.existingCustomer?.id ?? home.customers.firstOrNull?.id;
+    existing = _customerId != null && !widget.startWithNewCustomer;
     term.text = '12';
-    _selectProduct(home.products.firstOrNull);
+    _selectProduct(_productsById.values.firstOrNull);
   }
 
   @override
@@ -74,7 +82,7 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
   }
 
   void _selectProduct(LoanProductEntity? value) {
-    product = value;
+    _productId = value?.id;
     if (value == null) return;
     term.text = value.defaultTerm.toString();
     interestRate.text = PeriodicInterestRate.format(value.periodicRatePercent);
@@ -114,20 +122,18 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
     if (mounted && date != null) setState(() => birthDate = date);
   }
 
-  CustomerEntity _buildCustomer() => existing
-      ? customer!
-      : CustomerEntity(
-          id: const Uuid().v4(),
-          fullName: name.text.trim(),
-          gender: gender,
-          dateOfBirth: birthDate,
-          placeOfBirth: place.text.trim(),
-          address: address.text.trim(),
-          phone: phone.text.trim(),
-          latitude: pin.latitude,
-          longitude: pin.longitude,
-          officerId: AuthService.instance.currentUser.value?.id ?? '',
-        );
+  CustomerEntity _buildNewCustomer() => CustomerEntity(
+    id: const Uuid().v4(),
+    fullName: name.text.trim(),
+    gender: gender,
+    dateOfBirth: birthDate,
+    placeOfBirth: place.text.trim(),
+    address: address.text.trim(),
+    phone: phone.text.trim(),
+    latitude: pin.latitude,
+    longitude: pin.longitude,
+    officerId: AuthService.instance.currentUser.value?.id ?? '',
+  );
 
   bool _validateForm() {
     FocusScope.of(context).unfocus();
@@ -149,18 +155,19 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
   }
 
   Future<void> _save(bool submit) async {
-    if (busy ||
-        !_validateForm() ||
-        product == null ||
-        (existing && customer == null)) {
+    if (busy || !_validateForm()) return;
+    final selectedProduct = _productsById[_productId];
+    final selectedCustomer =
+        widget.existingCustomer ?? _customersById[_customerId];
+    if (selectedProduct == null || (existing && selectedCustomer == null)) {
       return;
     }
     setState(() => busy = true);
     try {
       await home.repository.createApplication(
         NewApplication(
-          customer: _buildCustomer(),
-          productId: product!.id,
+          customer: existing ? selectedCustomer! : _buildNewCustomer(),
+          productId: selectedProduct.id,
           principal: double.parse(principal.text),
           currency: currency,
           term: int.parse(term.text),
@@ -192,7 +199,7 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
   }
 
   void _preview() {
-    final selectedProduct = product;
+    final selectedProduct = _productsById[_productId];
     if (busy || !_validateForm() || selectedProduct == null) return;
     final rate = PeriodicInterestRate.tryParse(interestRate.text)!;
     final items = ScheduleEngine.generate(
@@ -324,31 +331,36 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
         if (existing)
           _LabeledField(
             label: 'choose_customer'.tr,
-            child: _dropdown<CustomerEntity>(
-              value: customer,
-              items: [
-                for (final entry in home.customers)
-                  DropdownMenuItem(
-                    value: entry,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(entry.fullName),
-                          Text(
-                            entry.phone,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+            child: Obx(() {
+              final customers = _customersById;
+              return _dropdown<String>(
+                key: ValueKey(customers.keys.join(',')),
+                value: customers.containsKey(_customerId) ? _customerId : null,
+                items: [
+                  for (final entry in customers.values)
+                    DropdownMenuItem(
+                      value: entry.id,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(entry.fullName),
+                            Text(
+                              entry.phone,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
-              onChanged: (value) => setState(() => customer = value),
-              validator: (value) => value == null ? 'choose_customer'.tr : null,
-            ),
+                ],
+                onChanged: (value) => setState(() => _customerId = value),
+                validator: (value) =>
+                    value == null ? 'choose_customer'.tr : null,
+              );
+            }),
           )
         else ...[
           _FieldPair(
@@ -456,19 +468,25 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
       children: [
         _LabeledField(
           label: 'application_product'.tr,
-          child: _dropdown<LoanProductEntity>(
-            value: product,
-            items: [
-              for (final entry in home.products)
-                DropdownMenuItem(
-                  value: entry,
-                  child: Text('${entry.name} · ${entry.frequency.name.tr}'),
-                ),
-            ],
-            onChanged: (value) => setState(() => _selectProduct(value)),
-            validator: (value) =>
-                value == null ? 'application_choose_product'.tr : null,
-          ),
+          child: Obx(() {
+            final products = _productsById;
+            return _dropdown<String>(
+              // Dismiss any open menu whose options have changed.
+              key: ValueKey(products.keys.join(',')),
+              value: products.containsKey(_productId) ? _productId : null,
+              items: [
+                for (final entry in products.values)
+                  DropdownMenuItem(
+                    value: entry.id,
+                    child: Text('${entry.name} · ${entry.frequency.name.tr}'),
+                  ),
+              ],
+              onChanged: (value) =>
+                  setState(() => _selectProduct(_productsById[value])),
+              validator: (value) =>
+                  value == null ? 'application_choose_product'.tr : null,
+            );
+          }),
         ),
         _FieldPair(
           children: [
@@ -590,7 +608,7 @@ class _ApplicationFormPageState extends State<ApplicationFormPage> {
     validator: validator,
   );
 
-  ButtonStyle get _buttonStyle => OutlinedButton.styleFrom( 
+  ButtonStyle get _buttonStyle => OutlinedButton.styleFrom(
     minimumSize: const Size(48, 48),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
   );

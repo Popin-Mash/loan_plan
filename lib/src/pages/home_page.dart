@@ -77,7 +77,7 @@ class HomePage extends GetView<HomeController> {
                   foregroundColor: Colors.white,
                   systemOverlayStyle: SystemUiOverlayStyle.light,
                   title: const Text(
-                    'សុខា / SOKHA',
+                    'កម្ចី / LOAN PLAN',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
@@ -243,7 +243,7 @@ class _SectionNavigation extends StatelessWidget {
             children: [
               if (dark) ...[
                 const Text(
-                  'សុខា / SOKHA',
+                  'កម្ចី / LOAN PLAN',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 20,

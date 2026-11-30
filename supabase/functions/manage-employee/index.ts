@@ -2,7 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Headers":
+    "authorization, apikey, content-type, x-client-info",
 };
 
 type StaffRole = "officer" | "manager";
@@ -14,6 +15,14 @@ type EmployeeRequest = {
   password?: string;
   role?: StaffRole;
   isActive?: boolean;
+  phone?: string;
+  gender?: "female" | "male" | "other";
+  dateOfBirth?: string;
+  nationalId?: string;
+  address?: string;
+  jobTitle?: string;
+  startDate?: string;
+  notes?: string;
 };
 
 const json = (body: unknown, status = 200) =>
@@ -25,12 +34,55 @@ const json = (body: unknown, status = 200) =>
 const text = (value: unknown) => String(value ?? "").trim();
 const validRole = (value: unknown): value is StaffRole =>
   value === "officer" || value === "manager";
+const validGender = (value: unknown) =>
+  value === "female" || value === "male" || value === "other";
+const validDate = (value: unknown) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) &&
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() + 1 === month &&
+    parsed.getUTCDate() === day;
+};
+const dateAtMost = (value: unknown, latest: Date) =>
+  validDate(value) && new Date(`${value}T00:00:00Z`) <= latest;
+const profileDetails = (body: EmployeeRequest) => ({
+  phone: text(body.phone),
+  gender: body.gender,
+  date_of_birth: body.dateOfBirth,
+  national_id: text(body.nationalId) || null,
+  current_address: text(body.address),
+  job_title: text(body.jobTitle),
+  start_date: body.startDate,
+  notes: text(body.notes),
+});
+const validProfileDetails = (body: EmployeeRequest) =>
+  text(body.phone).length <= 32 &&
+  text(body.phone).replace(/\D/g, "").length >= 8 &&
+  validGender(body.gender) &&
+  dateAtMost(
+    body.dateOfBirth,
+    new Date(new Date().setUTCFullYear(new Date().getUTCFullYear() - 16)),
+  ) &&
+  text(body.nationalId).length <= 50 &&
+  text(body.address).length >= 4 && text(body.address).length <= 300 &&
+  text(body.jobTitle).length >= 2 && text(body.jobTitle).length <= 100 &&
+  dateAtMost(
+    body.startDate,
+    new Date(new Date().setUTCFullYear(new Date().getUTCFullYear() + 1)),
+  ) &&
+  text(body.notes).length <= 500;
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "POST") {
+    return json({ error: "Method not allowed" }, 405);
+  }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -46,8 +98,12 @@ Deno.serve(async (request) => {
       auth: { persistSession: false },
     });
     const token = authorization.slice("Bearer ".length);
-    const { data: userData, error: userError } = await userClient.auth.getUser(token);
-    if (userError || !userData.user) return json({ error: "Invalid session" }, 401);
+    const { data: userData, error: userError } = await userClient.auth.getUser(
+      token,
+    );
+    if (userError || !userData.user) {
+      return json({ error: "Invalid session" }, 401);
+    }
 
     const admin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -70,28 +126,51 @@ Deno.serve(async (request) => {
       const fullName = text(body.fullName);
       const email = text(body.email).toLowerCase();
       const password = String(body.password ?? "");
-      if (fullName.length < 2 || !email.includes("@") || password.length < 8 || !validRole(body.role)) {
-        return json({ error: "Valid name, email, role, and an 8-character password are required" }, 400);
+      if (
+        fullName.length < 2 || !email.includes("@") || password.length < 8 ||
+        !validRole(body.role) ||
+        (body.isActive !== undefined && typeof body.isActive !== "boolean") ||
+        !validProfileDetails(body)
+      ) {
+        return json({
+          error:
+            "Complete, valid employee details and an 8-character password are required",
+        }, 400);
       }
 
-      const { data: created, error: createError } = await admin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-      });
+      const { data: created, error: createError } = await admin.auth.admin
+        .createUser({
+          email,
+          password,
+          email_confirm: true,
+          user_metadata: {
+            full_name: fullName,
+          },
+        });
       if (createError || !created.user) {
-        return json({ error: createError?.message ?? "Could not create employee" }, 400);
+        return json({
+          error: createError?.message ?? "Could not create employee",
+        }, 400);
       }
 
-      const { error: profileError } = await admin.from("staff_profiles").insert({
-        id: created.user.id,
-        full_name: fullName,
-        email,
-        role: body.role,
-        is_active: true,
-      });
+      const { error: profileError } = await admin.from("staff_profiles").insert(
+        {
+          id: created.user.id,
+          full_name: fullName,
+          email,
+          role: body.role,
+          is_active: body.isActive ?? true,
+          ...profileDetails(body),
+        },
+      );
       if (profileError) {
         await admin.auth.admin.deleteUser(created.user.id);
+        if (profileError.code === "23505") {
+          return json(
+            { error: "Employee ID or national ID already exists" },
+            409,
+          );
+        }
         throw profileError;
       }
       await admin.from("staff_audit_events").insert({
@@ -99,7 +178,7 @@ Deno.serve(async (request) => {
         action: "create_employee",
         entity_type: "staff_profile",
         entity_id: created.user.id,
-        details: { role: body.role, email },
+        details: { role: body.role, email, is_active: body.isActive ?? true },
       });
       return json({ employeeId: created.user.id });
     }
@@ -114,30 +193,59 @@ Deno.serve(async (request) => {
     if (targetError) throw targetError;
     if (!target) return json({ error: "Employee was not found" }, 404);
     if (target.id === caller.id) {
-      return json({ error: "Managers cannot modify or delete their own account" }, 400);
+      return json({
+        error: "Managers cannot modify or delete their own account",
+      }, 400);
     }
 
     if (action === "update") {
       const fullName = text(body.fullName);
       const email = text(body.email).toLowerCase();
       const password = String(body.password ?? "");
-      if (fullName.length < 2 || !email.includes("@") || !validRole(body.role) || typeof body.isActive !== "boolean") {
+      if (
+        fullName.length < 2 || !email.includes("@") || !validRole(body.role) ||
+        typeof body.isActive !== "boolean" || !validProfileDetails(body)
+      ) {
         return json({ error: "Valid employee details are required" }, 400);
       }
       if (password && password.length < 8) {
-        return json({ error: "The new password must be at least 8 characters" }, 400);
+        return json(
+          { error: "The new password must be at least 8 characters" },
+          400,
+        );
       }
-      if (email !== target.email || password) {
-        const authChanges: { email?: string; password?: string } = {};
-        if (email !== target.email) authChanges.email = email;
-        if (password) authChanges.password = password;
-        const { error } = await admin.auth.admin.updateUserById(employeeId, authChanges);
-        if (error) return json({ error: error.message }, 400);
-      }
+      const authChanges: {
+        email?: string;
+        password?: string;
+        user_metadata: Record<string, string>;
+      } = {
+        user_metadata: {
+          full_name: fullName,
+        },
+      };
+      if (email !== target.email) authChanges.email = email;
+      if (password) authChanges.password = password;
+      const { error: authUpdateError } = await admin.auth.admin.updateUserById(
+        employeeId,
+        authChanges,
+      );
+      if (authUpdateError) return json({ error: authUpdateError.message }, 400);
       const { error: updateError } = await admin
         .from("staff_profiles")
-        .update({ full_name: fullName, email, role: body.role, is_active: body.isActive })
+        .update({
+          full_name: fullName,
+          email,
+          role: body.role,
+          is_active: body.isActive,
+          ...profileDetails(body),
+        })
         .eq("id", employeeId);
+      if (updateError?.code === "23505") {
+        return json(
+          { error: "Employee ID or national ID already exists" },
+          409,
+        );
+      }
       if (updateError) throw updateError;
       await admin.from("staff_audit_events").insert({
         staff_id: caller.id,
@@ -151,15 +259,31 @@ Deno.serve(async (request) => {
 
     if (action === "delete") {
       const references = await Promise.all([
-        admin.from("customers").select("id", { count: "exact", head: true }).eq("officer_id", employeeId),
-        admin.from("loan_applications").select("id", { count: "exact", head: true }).or(`officer_id.eq.${employeeId},reviewed_by.eq.${employeeId}`),
-        admin.from("loans").select("id", { count: "exact", head: true }).or(`officer_id.eq.${employeeId},disbursed_by.eq.${employeeId}`),
-        admin.from("loan_payments").select("id", { count: "exact", head: true }).eq("recorded_by", employeeId),
-        admin.from("staff_audit_events").select("id", { count: "exact", head: true }).eq("staff_id", employeeId),
+        admin.from("customers").select("id", { count: "exact", head: true }).eq(
+          "officer_id",
+          employeeId,
+        ),
+        admin.from("loan_applications").select("id", {
+          count: "exact",
+          head: true,
+        }).or(`officer_id.eq.${employeeId},reviewed_by.eq.${employeeId}`),
+        admin.from("loans").select("id", { count: "exact", head: true }).or(
+          `officer_id.eq.${employeeId},disbursed_by.eq.${employeeId}`,
+        ),
+        admin.from("loan_payments").select("id", { count: "exact", head: true })
+          .eq("recorded_by", employeeId),
+        admin.from("staff_audit_events").select("id", {
+          count: "exact",
+          head: true,
+        }).eq("staff_id", employeeId),
       ]);
-      const hasHistory = references.some((result) => result.error || (result.count ?? 0) > 0);
+      const hasHistory = references.some((result) =>
+        result.error || (result.count ?? 0) > 0
+      );
       if (hasHistory) {
-        const { error } = await admin.from("staff_profiles").update({ is_active: false }).eq("id", employeeId);
+        const { error } = await admin.from("staff_profiles").update({
+          is_active: false,
+        }).eq("id", employeeId);
         if (error) throw error;
         await admin.from("staff_audit_events").insert({
           staff_id: caller.id,
@@ -177,13 +301,17 @@ Deno.serve(async (request) => {
         entity_type: "staff_profile",
         entity_id: employeeId,
       });
-      const { error: deleteError } = await admin.auth.admin.deleteUser(employeeId);
+      const { error: deleteError } = await admin.auth.admin.deleteUser(
+        employeeId,
+      );
       if (deleteError) throw deleteError;
       return json({ employeeId, deleted: true });
     }
 
     return json({ error: "Unsupported action" }, 400);
   } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "Unexpected error" }, 500);
+    return json({
+      error: error instanceof Error ? error.message : "Unexpected error",
+    }, 500);
   }
 });

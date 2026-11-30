@@ -50,6 +50,15 @@ class StaffMemberEntity {
     required this.isActive,
     required this.createdAt,
     required this.updatedAt,
+    this.employeeCode = '',
+    this.phone = '',
+    this.gender = '',
+    this.dateOfBirth,
+    this.nationalId = '',
+    this.address = '',
+    this.jobTitle = '',
+    this.startDate,
+    this.notes = '',
   });
 
   final String id;
@@ -59,6 +68,15 @@ class StaffMemberEntity {
   final bool isActive;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final String employeeCode;
+  final String phone;
+  final String gender;
+  final DateTime? dateOfBirth;
+  final String nationalId;
+  final String address;
+  final String jobTitle;
+  final DateTime? startDate;
+  final String notes;
 }
 
 class CustomerEntity {

@@ -20,6 +20,22 @@ void main() {
         (item) => item.email == 'sreymom@example.kh',
       );
       expect(employee.role, StaffRole.officer);
+      expect(employee.employeeCode, 'EMP-003');
+
+      await repository.create(
+        const NewStaffMember(
+          fullName: 'Dara Sok',
+          email: 'darasok@example.kh',
+          password: 'temporary123',
+          role: StaffRole.officer,
+        ),
+      );
+      expect(
+        (await repository.list())
+            .singleWhere((item) => item.email == 'darasok@example.kh')
+            .employeeCode,
+        'EMP-004',
+      );
 
       await repository.update(
         employee.id,
@@ -35,6 +51,7 @@ void main() {
       );
       expect(employee.role, StaffRole.manager);
       expect(employee.isActive, isFalse);
+      expect(employee.employeeCode, 'EMP-003');
 
       await repository.delete(employee.id);
       expect(
