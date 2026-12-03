@@ -4,7 +4,7 @@ class AppTranslations extends Translations {
   @override
   Map<String, Map<String, String>> get keys => {
     'km_KH': {
-      'app_name': 'ប្រព័ន្ធឥណទាន',
+      'app_name': 'Cash Loan',
       'home_title': 'ទំព័រដើម',
       'workspace': 'ការគ្រប់គ្រងឥណទាន',
       'language': 'ភាសា',
@@ -71,6 +71,8 @@ class AppTranslations extends Translations {
       'schedule_pdf': 'តារាងសងប្រាក់ និង PDF',
       'pdf_preview': 'មើល PDF ជាមុន',
       'pdf_share': 'ចែករំលែក PDF',
+      'customer_registration_pdf': 'ពាក្យស្នើសុំឥណទាន',
+      'view_application_form': 'មើលទម្រង់ពាក្យស្នើសុំ',
       'interest_rate_label': 'អត្រាការប្រាក់ក្នុងមួយវគ្គបង់ (%)',
       'interest_rate_helper':
           'គិតលើប្រាក់ដើមដំបូង តាមវគ្គបង់ប្រចាំថ្ងៃ សប្ដាហ៍ ឬខែរបស់កម្ចី។',
@@ -138,7 +140,7 @@ class AppTranslations extends Translations {
       'installment_paid_late': 'បានបង់យឺត',
     },
     'en_US': {
-      'app_name': 'Loan Plan',
+      'app_name': 'Cash Loan',
       'home_title': 'Home',
       'workspace': 'Loan operations',
       'language': 'Language',
@@ -205,6 +207,8 @@ class AppTranslations extends Translations {
       'schedule_pdf': 'Schedule & PDF',
       'pdf_preview': 'Preview PDF',
       'pdf_share': 'Share PDF',
+      'customer_registration_pdf': 'Loan application PDF',
+      'view_application_form': 'View loan application form',
       'interest_rate_label': 'Interest rate per installment (%)',
       'interest_rate_helper':
           'A flat rate on the original principal for each daily, weekly, or monthly installment.',

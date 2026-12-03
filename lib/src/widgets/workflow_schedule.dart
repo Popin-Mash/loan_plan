@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
 
 import '../models/entities.dart';
-import '../services/pdf_service.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
 import 'saved_loan_installment.dart';
@@ -123,19 +121,4 @@ class WorkflowSchedule extends StatelessWidget {
       ),
     );
   }
-}
-
-void openWorkflowPdf(LoanEntity loan, CustomerEntity customer) {
-  final locale = Get.locale ?? const Locale('km', 'KH');
-  Get.to<void>(
-    () => Scaffold(
-      appBar: AppBar(title: Text('pdf_preview'.tr)),
-      body: PdfPreview(
-        build: (_) => PdfService.schedule(loan, customer, locale: locale),
-        canChangeOrientation: false,
-        canChangePageFormat: false,
-        pdfFileName: '${loan.reference}-schedule.pdf',
-      ),
-    ),
-  );
 }

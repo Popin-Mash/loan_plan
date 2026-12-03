@@ -7,6 +7,112 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
   test(
+    'customers() ignores missing storage object errors instead of crashing',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = SupabaseClient(
+        'http://127.0.0.1:${server.port}',
+        'test-key',
+      );
+      addTearDown(() async {
+        await client.dispose();
+        await server.close(force: true);
+      });
+      server.listen((request) async {
+        await request.drain<void>();
+        if (request.uri.path == '/rest/v1/customers') {
+          request.response
+            ..headers.set('content-range', '0-0/1')
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode([
+                {
+                  'id': 'cust-missing-photo',
+                  'full_name': 'Dara Test',
+                  'gender': 'male',
+                  'date_of_birth': '1992-01-01',
+                  'place_of_birth': 'Phnom Penh',
+                  'current_address': 'Phnom Penh',
+                  'phone': '012345678',
+                  'latitude': 11.55,
+                  'longitude': 104.92,
+                  'officer_id': 'off-1',
+                  'face_photo_path': 'missing/photo.jpg',
+                },
+              ]),
+            );
+        } else {
+          request.response
+            ..statusCode = HttpStatus.notFound
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'error': 'Object not found'}));
+        }
+        await request.response.close();
+      });
+
+      final customers = await SupabaseLoanRepository(
+        client: client,
+      ).customers();
+      expect(customers, hasLength(1));
+      expect(customers.single.fullName, 'Dara Test');
+      expect(customers.single.photoUrl, isNull);
+    },
+  );
+
+  test(
+    'recorded payment is read by ID, outside the payment list cap',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = SupabaseClient(
+        'http://127.0.0.1:${server.port}',
+        'test-key',
+      );
+      addTearDown(() async {
+        await client.dispose();
+        await server.close(force: true);
+      });
+      final requests = <Uri>[];
+      server.listen((request) async {
+        final uri = request.uri;
+        requests.add(uri);
+        await request.drain<void>();
+        final response = switch (uri.path) {
+          '/rest/v1/rpc/record_loan_payment' => {'payment_id': 'payment-test'},
+          '/rest/v1/loan_payments'
+              when uri.queryParameters['id'] == 'eq.payment-test' =>
+            {
+              'id': 'payment-test',
+              'request_id': 'request-test',
+              'loan_id': 'loan-test',
+              'receipt_reference': 'RECEIPT-100',
+              'amount': 10000,
+              'payment_date': '2026-12-01',
+              'recorded_by': 'officer-test',
+            },
+          _ => [],
+        };
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode(response));
+        await request.response.close();
+      });
+
+      final receipt = await SupabaseLoanRepository(client: client)
+          .recordPayment(
+            loanId: 'loan-test',
+            amount: 10000,
+            paymentDate: DateTime(2026, 12, 1),
+            requestId: 'request-test',
+            reference: 'RECEIPT-100',
+          );
+      expect(receipt.id, 'payment-test');
+      expect(receipt.amount, 10000);
+      expect(requests, hasLength(2));
+      expect(requests.last.queryParameters['id'], 'eq.payment-test');
+    },
+  );
+
+  test(
     'customer history queries every loan and restores capped installments',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

@@ -72,6 +72,7 @@ flutter:
 
   assets:
     - .env
+    - assets/branding/
     - assets/figma/
     - assets/fonts/Kantumruy-Pro-400.ttf
     - assets/fonts/Kantumruy-Pro-700.ttf

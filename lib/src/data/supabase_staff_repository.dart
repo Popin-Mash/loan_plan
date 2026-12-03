@@ -1,6 +1,4 @@
-import 'dart:typed_data';
-
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,22 +13,78 @@ class SupabaseStaffRepository implements StaffRepository {
 
   @override
   Future<List<StaffMemberEntity>> list() async {
-    final rows = await _db
-        .from('staff_profiles')
-        .select()
-        .order('is_active', ascending: false)
-        .order('full_name');
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('staff_profiles')
+          .select()
+          .order('is_active', ascending: false)
+          .order('full_name')
+          .order('id')
+          .range(from, to)
+          .count(CountOption.exact),
+    );
     return Future.wait(
       rows.map<Future<StaffMemberEntity>>((row) async {
         final path = row['avatar_path'] as String?;
-        final url = path == null
-            ? null
-            : await _db.storage
-                  .from('staff-avatars')
-                  .createSignedUrl(path, const Duration(hours: 1).inSeconds);
+        final url = await _signedAvatarUrl(path);
         return _staffMember(row, avatarUrl: url);
       }),
     );
+  }
+
+  @override
+  Future<List<StaffAuditEvent>> auditEvents() async {
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('staff_audit_events')
+          .select(
+            'id,action,entity_type,details,created_at,actor:staff_profiles(full_name,email)',
+          )
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(from, to)
+          .count(CountOption.exact),
+    );
+    return [
+      for (final row in rows)
+        StaffAuditEvent(
+          action: row['action'] as String,
+          entityType: row['entity_type'] as String,
+          actor: (row['actor'] as Map?)?['full_name'] as String? ?? '',
+          actorEmail: (row['actor'] as Map?)?['email'] as String? ?? '',
+          createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
+          details: (row['details'] as Map<String, dynamic>?) ?? const {},
+        ),
+    ];
+  }
+
+  Future<List<Map<String, dynamic>>> _readAllRows(
+    Future<PostgrestResponse<PostgrestList>> Function(int from, int to) fetch,
+  ) async {
+    const pageSize = 200;
+    final rows = <String, Map<String, dynamic>>{};
+    var offset = 0;
+    while (true) {
+      final page = await fetch(offset, offset + pageSize - 1);
+      for (final row in page.data) {
+        rows[row['id'].toString()] = row;
+      }
+      offset += page.data.length;
+      if (page.data.isEmpty || offset >= page.count) {
+        return rows.values.toList();
+      }
+    }
+  }
+
+  Future<String?> _signedAvatarUrl(String? path) async {
+    if (path == null || path.isEmpty) return null;
+    try {
+      return await _db.storage
+          .from('staff-avatars')
+          .createSignedUrl(path, const Duration(hours: 1).inSeconds);
+    } on Exception {
+      return null;
+    }
   }
 
   @override
@@ -150,22 +204,39 @@ class SupabaseStaffRepository implements StaffRepository {
                 : 'image/jpeg',
           ),
         );
+    final String? oldPath;
     try {
-      await _setAvatarPath(staffId, path);
+      oldPath = await _commitAvatarPath(staffId, path);
     } catch (_) {
-      await _db.storage.from('staff-avatars').remove([path]);
+      try {
+        await _db.storage.from('staff-avatars').remove([path]);
+      } on Exception {
+        // Preserve the original RPC error.
+      }
       rethrow;
     }
+    await _removeOldAvatar(oldPath, keepPath: path);
   }
 
   Future<void> _setAvatarPath(String staffId, String? path) async {
+    final oldPath = await _commitAvatarPath(staffId, path);
+    await _removeOldAvatar(oldPath, keepPath: path);
+  }
+
+  Future<String?> _commitAvatarPath(String staffId, String? path) async {
     final result = await _db.rpc<dynamic>(
       'set_staff_avatar',
       params: {'p_staff_id': staffId, 'p_avatar_path': path},
     );
-    final oldPath = result is Map ? result['old_avatar_path'] as String? : null;
-    if (oldPath != null && oldPath != path) {
+    return result is Map ? result['old_avatar_path'] as String? : null;
+  }
+
+  Future<void> _removeOldAvatar(String? oldPath, {String? keepPath}) async {
+    if (oldPath == null || oldPath == keepPath) return;
+    try {
       await _db.storage.from('staff-avatars').remove([oldPath]);
+    } on Exception {
+      // The database update already succeeded; ignore cleanup errors.
     }
   }
 

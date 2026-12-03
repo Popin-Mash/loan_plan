@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/entities.dart';
+import '../features/applications/models/loan_application_form_data.dart';
+import '../features/applications/models/registration_pdf_details.dart';
 import 'loan_repository.dart';
 
 class SupabaseLoanRepository implements LoanRepository {
@@ -15,18 +17,33 @@ class SupabaseLoanRepository implements LoanRepository {
 
   @override
   Future<List<CustomerEntity>> customers() async {
-    final rows = await _db.from('customers').select().order('full_name');
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('customers')
+          .select()
+          .order('full_name')
+          .order('id')
+          .range(from, to)
+          .count(CountOption.exact),
+    );
     return Future.wait(
       rows.map<Future<CustomerEntity>>((row) async {
         final path = row['face_photo_path'] as String?;
-        final url = path == null
-            ? null
-            : await _db.storage
-                  .from('customer-faces')
-                  .createSignedUrl(path, 3600);
+        final url = await _signedFacePhotoUrl(path);
         return _customer(row, photoUrl: url);
       }),
     );
+  }
+
+  Future<String?> _signedFacePhotoUrl(String? path) async {
+    if (path == null || path.isEmpty) return null;
+    try {
+      return await _db.storage
+          .from('customer-faces')
+          .createSignedUrl(path, 3600);
+    } on Exception {
+      return null;
+    }
   }
 
   @override
@@ -43,6 +60,8 @@ class SupabaseLoanRepository implements LoanRepository {
             name: row['name'] as String,
             frequency: _frequency(row['repayment_frequency'] as String),
             defaultTerm: row['default_term'] as int,
+            minTerm: row['min_term'] as int? ?? 1,
+            maxTerm: row['max_term'] as int? ?? 365,
             periodicRatePercent: (row['periodic_rate_percent'] as num)
                 .toDouble(),
           ),
@@ -52,20 +71,34 @@ class SupabaseLoanRepository implements LoanRepository {
 
   @override
   Future<List<LoanApplicationEntity>> applications() async {
-    final rows = await _db
-        .from('loan_applications')
-        .select()
-        .order('created_at', ascending: false);
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('loan_applications')
+          .select()
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(from, to)
+          .count(CountOption.exact),
+    );
     return rows.map<LoanApplicationEntity>(_application).toList();
   }
 
   @override
   Future<List<LoanEntity>> loans() async {
-    final rows = await _db
-        .from('loans')
-        .select('*, loan_installments(*)')
-        .order('disbursed_at', ascending: false);
-    return rows.map(_loan).toList();
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('loans')
+          .select('*, loan_installments(*)')
+          .order('disbursed_at', ascending: false)
+          .order('id', ascending: false)
+          .range(from, to)
+          .count(CountOption.exact),
+    );
+    final result = <LoanEntity>[];
+    for (final row in rows) {
+      result.add(await _completeLoan(row));
+    }
+    return result;
   }
 
   @override
@@ -102,46 +135,55 @@ class SupabaseLoanRepository implements LoanRepository {
     }
     String? newPath;
     if (photoBytes != null) {
-      final extension =
-          const {
-            'jpg',
-            'jpeg',
-            'png',
-            'webp',
-          }.contains(photoExtension.toLowerCase())
-          ? photoExtension.toLowerCase()
-          : 'jpg';
+      final extension = _safeImageExtension(photoExtension);
       newPath = '${customer.id}/$staffId/${_uuid.v4()}.$extension';
       await _db.storage
           .from('customer-faces')
           .uploadBinary(
             newPath,
             photoBytes,
-            fileOptions: FileOptions(
-              contentType: extension == 'png'
-                  ? 'image/png'
-                  : extension == 'webp'
-                  ? 'image/webp'
-                  : 'image/jpeg',
-            ),
+            fileOptions: FileOptions(contentType: _imageContentType(extension)),
           );
     }
     try {
       await _db
           .from('customers')
           .update({'face_photo_path': newPath})
-          .eq('id', customer.id);
+          .eq('id', customer.id)
+          .select('id')
+          .single();
     } catch (_) {
       if (newPath != null) {
-        await _db.storage.from('customer-faces').remove([newPath]);
+        try {
+          await _db.storage.from('customer-faces').remove([newPath]);
+        } on Exception {
+          // Preserve the original update error.
+        }
       }
       rethrow;
     }
     final oldPath = customer.photoPath;
     if (oldPath != null && oldPath != newPath) {
-      await _db.storage.from('customer-faces').remove([oldPath]);
+      try {
+        await _db.storage.from('customer-faces').remove([oldPath]);
+      } on Exception {
+        // The database update already succeeded; ignore cleanup errors.
+      }
     }
   }
+
+  static String _safeImageExtension(String extension) {
+    final normalized = extension.trim().toLowerCase();
+    return const {'jpg', 'jpeg', 'png', 'webp'}.contains(normalized)
+        ? normalized
+        : 'jpg';
+  }
+
+  static String _imageContentType(String extension) => switch (extension) {
+    'png' => 'image/png',
+    'webp' => 'image/webp',
+    _ => 'image/jpeg',
+  };
 
   Future<List<Map<String, dynamic>>> _readAllRows(
     Future<PostgrestResponse<PostgrestList>> Function(int from, int to) fetch,
@@ -223,23 +265,16 @@ class SupabaseLoanRepository implements LoanRepository {
 
   @override
   Future<List<LoanPaymentEntity>> payments() async {
-    final rows = await _db
-        .from('loan_payments')
-        .select()
-        .order('payment_date', ascending: false);
-    return rows
-        .map<LoanPaymentEntity>(
-          (row) => LoanPaymentEntity(
-            id: row['id'] as String,
-            requestId: row['request_id'] as String,
-            loanId: row['loan_id'] as String,
-            reference: row['receipt_reference'] as String,
-            amount: (row['amount'] as num).toDouble(),
-            paymentDate: DateTime.parse(row['payment_date'] as String),
-            recordedBy: row['recorded_by'] as String,
-          ),
-        )
-        .toList();
+    final rows = await _readAllRows(
+      (from, to) => _db
+          .from('loan_payments')
+          .select()
+          .order('payment_date', ascending: false)
+          .order('id', ascending: false)
+          .range(from, to)
+          .count(CountOption.exact),
+    );
+    return rows.map(_payment).toList();
   }
 
   @override
@@ -278,6 +313,10 @@ class SupabaseLoanRepository implements LoanRepository {
   Future<LoanApplicationEntity> createApplication(
     NewApplication command,
   ) async {
+    final form = command.formDetails;
+    final formPayload = form == null
+        ? null
+        : LoanApplicationFormData.encode(form, command.customer);
     if (command.currency != LoanCurrency.khr) {
       throw ArgumentError.value(
         command.currency,
@@ -305,20 +344,14 @@ class SupabaseLoanRepository implements LoanRepository {
       if (staffId == null) {
         throw StateError('Sign in before uploading a photo.');
       }
-      photoPath =
-          '${command.customer.id}/$staffId/${_uuid.v4()}.${command.photoExtension}';
+      final extension = _safeImageExtension(command.photoExtension);
+      photoPath = '${command.customer.id}/$staffId/${_uuid.v4()}.$extension';
       await _db.storage
           .from('customer-faces')
           .uploadBinary(
             photoPath,
             command.photoBytes!,
-            fileOptions: FileOptions(
-              contentType: switch (command.photoExtension) {
-                'png' => 'image/png',
-                'webp' => 'image/webp',
-                _ => 'image/jpeg',
-              },
-            ),
+            fileOptions: FileOptions(contentType: _imageContentType(extension)),
           );
     }
 
@@ -327,7 +360,9 @@ class SupabaseLoanRepository implements LoanRepository {
     final Map<String, dynamic> result;
     try {
       result = await _db.rpc<Map<String, dynamic>>(
-        'create_customer_application',
+        formPayload == null
+            ? 'create_customer_application'
+            : 'create_customer_application_with_form',
         params: {
           'p_customer_id': customer.id,
           'p_create_customer': newCustomer,
@@ -347,6 +382,7 @@ class SupabaseLoanRepository implements LoanRepository {
           'p_term': command.term,
           'p_periodic_rate_percent': rate,
           'p_submit': command.submitNow,
+          'p_form': ?formPayload,
         },
       );
     } on PostgrestException catch (error) {
@@ -355,12 +391,17 @@ class SupabaseLoanRepository implements LoanRepository {
       if (photoPath != null &&
           const {
             '22000',
+            '22007',
+            '22008',
+            '22023',
+            '22P02',
             '23502',
             '23503',
             '23505',
             '23514',
             '42501',
             'P0001',
+            'PGRST202',
           }.contains(error.code)) {
         try {
           await _db.storage.from('customer-faces').remove([photoPath]);
@@ -379,12 +420,29 @@ class SupabaseLoanRepository implements LoanRepository {
   }
 
   @override
+  Future<RegistrationPdfDetails?> applicationFormDetails(
+    String applicationId,
+  ) async {
+    final row = await _db
+        .from('loan_application_forms')
+        .select(
+          '*, loan_application_form_people(*), loan_application_form_collateral(*)',
+        )
+        .eq('application_id', applicationId)
+        .maybeSingle();
+    return row == null ? null : LoanApplicationFormData.decode(row);
+  }
+
+  @override
   Future<LoanApplicationEntity> reviseApplication(
     String id,
     NewApplication command,
   ) async {
+    final form = command.formDetails;
     final row = await _db.rpc<Map<String, dynamic>>(
-      'revise_loan_application',
+      form == null
+          ? 'revise_loan_application'
+          : 'revise_loan_application_with_form',
       params: {
         'p_application_id': id,
         'p_product_id': command.productId,
@@ -392,6 +450,8 @@ class SupabaseLoanRepository implements LoanRepository {
         'p_term': command.term,
         'p_periodic_rate_percent': command.periodicRatePercent,
         'p_submit': command.submitNow,
+        if (form != null)
+          'p_form': LoanApplicationFormData.encode(form, command.customer),
       },
     );
     return _application(row);
@@ -471,9 +531,23 @@ class SupabaseLoanRepository implements LoanRepository {
               },
             )
             as Map<String, dynamic>;
-    final all = await payments();
-    return all.firstWhere((item) => item.id == result['payment_id']);
+    final row = await _db
+        .from('loan_payments')
+        .select()
+        .eq('id', result['payment_id'] as String)
+        .single();
+    return _payment(row);
   }
+
+  LoanPaymentEntity _payment(Map<String, dynamic> row) => LoanPaymentEntity(
+    id: row['id'] as String,
+    requestId: row['request_id'] as String,
+    loanId: row['loan_id'] as String,
+    reference: row['receipt_reference'] as String,
+    amount: (row['amount'] as num).toDouble(),
+    paymentDate: DateTime.parse(row['payment_date'] as String),
+    recordedBy: row['recorded_by'] as String,
+  );
 
   CustomerEntity _customer(Map<String, dynamic> row, {String? photoUrl}) =>
       CustomerEntity(

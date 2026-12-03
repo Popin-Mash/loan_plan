@@ -1,0 +1,46 @@
+/// Extra fields shared by the application editor and the paper-form export.
+enum RegistrationField {
+  date('Form date', 'កាលបរិច្ឆេទ'),
+  code('Code number', 'លេខកូដ'),
+  borrowerId('Borrower national ID', 'លេខអត្តសញ្ញាណប័ណ្ណ'),
+  coName('Co-borrower name', 'ឈ្មោះអ្នករួមខ្ចី'),
+  coGender('Co-borrower gender', 'ភេទ'),
+  coBirthDate('Co-borrower date of birth', 'ថ្ងៃខែឆ្នាំកំណើត'),
+  coId('Co-borrower national ID', 'លេខអត្តសញ្ញាណប័ណ្ណ'),
+  relationship('Relationship to borrower', 'ត្រូវជា'),
+  borrowerJob('Borrower occupation', 'មុខរបរអ្នកខ្ចី'),
+  borrowerIncome('Borrower income', 'ចំណូល'),
+  borrowerExpenses('Borrower expenses', 'ចំណាយ'),
+  borrowerNet('Borrower remaining income', 'ប្រាក់នៅសល់'),
+  coJob('Co-borrower occupation', 'មុខរបរអ្នករួមខ្ចី'),
+  coIncome('Co-borrower income', 'ចំណូល'),
+  coExpenses('Co-borrower expenses', 'ចំណាយ'),
+  coNet('Co-borrower remaining income', 'ប្រាក់នៅសល់'),
+  requestedAmount('Requested amount', 'ទំហំស្នើសុំកម្ចីជាលេខ'),
+  requestedWords('Requested amount in words', 'ជាអក្សរ'),
+  requestedDuration('Requested duration', 'រយៈពេល'),
+  purpose('Loan purpose', 'គោលបំណងប្រើប្រាស់'),
+  assetType1('Collateral 1 type', 'ប្រភេទទ្រព្យ'),
+  assetNumber1('Collateral 1 number', 'លេខ'),
+  assetDate1('Collateral 1 registration date', 'ចុះថ្ងៃទី'),
+  assetType2('Collateral 2 type', 'ប្រភេទទ្រព្យ'),
+  assetNumber2('Collateral 2 number', 'លេខ'),
+  assetDate2('Collateral 2 registration date', 'ចុះថ្ងៃទី'),
+  contractAmount('Contract amount', 'ប្រាក់កម្ចីជាលេខ'),
+  contractWords('Contract amount in words', 'ជាអក្សរ'),
+  contractRate('Contract interest rate', 'ការប្រាក់'),
+  contractDuration('Contract duration', 'រយៈពេល'),
+  adminFee('Administration fee', 'កម្រៃសេវារដ្ឋបាល'),
+  servicePayment('Service payment schedule', 'សេវាប្រមូលប្រាក់'),
+  collateralPayment('Collateral payment schedule', 'សេវាទ្រព្យធានា'),
+  generalTerms('Approved general terms', 'លក្ខខណ្ឌរួម'),
+  specialTerms('Approved special terms', 'លក្ខខណ្ឌពិសេស'),
+  contractDate('Contract date', 'កាលបរិច្ឆេទកិច្ចសន្យា'),
+  witness('Guarantor or witness name', 'ឈ្មោះអ្នកធានា/សាក្សី'),
+  preparedDate('Prepared date', 'ថ្ងៃរៀបចំ'),
+  approvedDate('Approval date', 'ថ្ងៃអនុម័ត');
+
+  const RegistrationField(this.english, this.khmer);
+  final String english;
+  final String khmer;
+}

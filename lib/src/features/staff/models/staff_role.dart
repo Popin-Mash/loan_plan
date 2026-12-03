@@ -1,0 +1,1 @@
+enum StaffRole { officer, manager }

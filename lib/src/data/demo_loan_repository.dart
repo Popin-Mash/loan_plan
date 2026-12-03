@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 
 import '../models/entities.dart';
+import '../features/applications/models/loan_application_form_data.dart';
+import '../features/applications/models/registration_pdf_details.dart';
 import '../services/auth_service.dart';
 import '../services/schedule_engine.dart';
 import 'loan_repository.dart';
@@ -15,12 +17,15 @@ class DemoLoanRepository implements LoanRepository {
   static const _uuid = Uuid();
   int _nextApplicationReference = 4;
   final _customers = <CustomerEntity>[];
+  final _formData = <String, Map<String, dynamic>>{};
   final _products = <LoanProductEntity>[
     const LoanProductEntity(
       id: 'daily',
       name: 'Daily Micro',
       frequency: RepaymentFrequency.daily,
       defaultTerm: 20,
+      minTerm: 5,
+      maxTerm: 60,
       periodicRatePercent: 0.25,
     ),
     const LoanProductEntity(
@@ -28,6 +33,8 @@ class DemoLoanRepository implements LoanRepository {
       name: 'Weekly Trade',
       frequency: RepaymentFrequency.weekly,
       defaultTerm: 12,
+      minTerm: 4,
+      maxTerm: 52,
       periodicRatePercent: 1,
     ),
     const LoanProductEntity(
@@ -35,6 +42,8 @@ class DemoLoanRepository implements LoanRepository {
       name: 'Monthly Business',
       frequency: RepaymentFrequency.monthly,
       defaultTerm: 6,
+      minTerm: 3,
+      maxTerm: 36,
       periodicRatePercent: 1.5,
     ),
   ];
@@ -230,6 +239,7 @@ class DemoLoanRepository implements LoanRepository {
   Future<LoanApplicationEntity> createApplication(
     NewApplication command,
   ) async {
+    final form = _encodeForm(command);
     if (command.currency != LoanCurrency.khr) {
       throw ArgumentError.value(
         command.currency,
@@ -290,7 +300,45 @@ class DemoLoanRepository implements LoanRepository {
       createdAt: DateTime.now(),
     );
     _applications.insert(0, app);
+    if (form != null) _formData[app.id] = form;
     return app;
+  }
+
+  Map<String, dynamic>? _encodeForm(NewApplication command) {
+    final details = command.formDetails;
+    if (details == null) return null;
+    final data = LoanApplicationFormData.encode(details, command.customer);
+    final people = (data['people'] as List<Map<String, Object?>>).map((person) {
+      final income = person['income_khr'] as int?;
+      final expenses = person['expenses_khr'] as int?;
+      return {
+        ...person,
+        if (income != null && expenses != null)
+          'remaining_income_khr': income - expenses,
+      };
+    }).toList();
+    return {
+      ...data['form'] as Map<String, Object?>,
+      'loan_application_form_people': people,
+      'loan_application_form_collateral': data['collateral'],
+    };
+  }
+
+  @override
+  Future<RegistrationPdfDetails?> applicationFormDetails(
+    String applicationId,
+  ) async {
+    final user = AuthService.instance.currentUser.value;
+    final staffId = user?.id ?? 'demo-officer';
+    final isManager = user?.role == StaffRole.manager;
+    if (!_applications.any(
+      (app) =>
+          app.id == applicationId && (isManager || app.officerId == staffId),
+    )) {
+      return null;
+    }
+    final data = _formData[applicationId];
+    return data == null ? null : LoanApplicationFormData.decode(data);
   }
 
   @override
@@ -318,6 +366,8 @@ class DemoLoanRepository implements LoanRepository {
         !_products.any((item) => item.id == command.productId)) {
       throw ArgumentError('Invalid loan terms.');
     }
+    final form = _encodeForm(command);
+    if (form != null) _formData[app.id] = form;
     app
       ..productId = command.productId
       ..requestedPrincipal = command.principal
@@ -345,8 +395,9 @@ class DemoLoanRepository implements LoanRepository {
       );
     }
     final message = reason.trim();
-    if (message.isEmpty || message.length > 1000)
+    if (message.isEmpty || message.length > 1000) {
       throw ArgumentError('A review reason is required.');
+    }
     app
       ..status = ApplicationStatus.changesRequested
       ..reviewedBy = AuthService.instance.currentUser.value!.id

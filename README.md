@@ -26,6 +26,19 @@ The exact financial rules are intentionally easy to find in
 [`docs/repayment_rules.md`](docs/repayment_rules.md). The SQL implementation is
 the authority; the Dart schedule engine is only its offline preview mirror.
 
+## Flutter source structure
+
+Flutter screens and their models are grouped under
+[`lib/src/features`](lib/src/features) by feature. Each feature uses a
+`pages/` folder for screens and a `models/` folder when it owns data types.
+The folders are `auth`, `home`, `applications`, `customers`, `loans`,
+`collections`, and `staff`. Dart files use `snake_case` and classes use
+`PascalCase`, for example `applications/pages/application_form_page.dart`
+contains `ApplicationFormPage`.
+
+Shared routes, repositories, services, and widgets live in `lib/src`.
+The files in `lib/src/models` remain aggregate imports for shared code.
+
 ## Supabase `.env` configuration
 
 Copy [`.env.example`](.env.example) to `.env`, then set `SUPABASE_URL`,

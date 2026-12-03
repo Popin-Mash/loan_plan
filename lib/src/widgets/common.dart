@@ -13,6 +13,23 @@ String money(double value, LoanCurrency currency) =>
 String explicitMoney(double value, LoanCurrency currency) =>
     '${currency.code} ${NumberFormat(currency == LoanCurrency.usd ? '#,##0.00' : '#,##0').format(value)}';
 
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 40});
+  static const assetPath = 'assets/branding/cash_loan_logo.png';
+  final double size;
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size * 0.22),
+    child: Image.asset(
+      assetPath,
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      semanticLabel: 'Cash Loan logo',
+    ),
+  );
+}
+
 class CustomerPortrait extends StatelessWidget {
   const CustomerPortrait(this.customer, {super.key, required this.size});
 
@@ -75,27 +92,21 @@ class StaffPortrait extends StatelessWidget {
             : Theme.of(context).colorScheme.surfaceContainerHighest,
         foregroundImage: image,
         onForegroundImageError: image == null ? null : (_, _) {},
-        child: image == null
-            ? Text(
-                member.fullName.characters.firstOrNull?.toUpperCase() ?? '?',
-                style: TextStyle(
-                  color: activeColor,
-                  fontWeight: FontWeight.w700,
-                  fontSize: size * .36,
-                ),
-              )
-            : null,
+        child: Text(
+          member.fullName.characters.firstOrNull?.toUpperCase() ?? '?',
+          style: TextStyle(
+            color: activeColor,
+            fontWeight: FontWeight.w700,
+            fontSize: size * .36,
+          ),
+        ),
       ),
     );
   }
 }
 
-String portfolioPhone(CustomerEntity customer, StaffUserEntity? staff) {
-  final phone = customer.phone;
-  if (staff?.role != StaffRole.manager || phone.isEmpty) return phone;
-  if (phone.length <= 4) return '••••';
-  return '••• ••• ${phone.substring(phone.length - 4)}';
-}
+String portfolioPhone(CustomerEntity customer, StaffUserEntity? staff) =>
+    customer.phone;
 
 String applicationStatusText(ApplicationStatus status) =>
     'application_status_${status.name}'.tr;
@@ -161,7 +172,12 @@ class StatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        label.replaceAllMapped(RegExp(r'([A-Z])'), (m) => ' ${m[0]}').trim(),
+        label
+            .replaceAllMapped(
+              RegExp(r'(?<=[a-z0-9])([A-Z])'),
+              (m) => ' ${m[1]}',
+            )
+            .trim(),
         style: Theme.of(context).textTheme.labelMedium?.copyWith(
           color: foreground,
           fontWeight: FontWeight.w700,
@@ -191,19 +207,38 @@ class AsyncBody extends StatelessWidget {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.cloud_off_outlined, size: 48),
-              const SizedBox(height: 12),
-              Text(error!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: Text('retry'.tr),
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(
+                    color: AppColors.navy.withValues(alpha: .08),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.wifi_off_rounded,
+                    size: 30,
+                    color: AppColors.navy,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  error!,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: Text('retry'.tr),
+                ),
+              ],
+            ),
           ),
         ),
       );

@@ -49,6 +49,23 @@ const validDate = (value: unknown) => {
 };
 const dateAtMost = (value: unknown, latest: Date) =>
   validDate(value) && new Date(`${value}T00:00:00Z`) <= latest;
+const addUtcYearsClamped = (base: Date, years: number) => {
+  const year = base.getUTCFullYear() + years;
+  const month = base.getUTCMonth();
+  const maxDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(base.getUTCDate(), maxDay);
+  return new Date(Date.UTC(year, month, day));
+};
+const errorMessage = (error: unknown) => {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" && error !== null && "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return "Unexpected error";
+};
 const profileDetails = (body: EmployeeRequest) => ({
   phone: text(body.phone),
   gender: body.gender,
@@ -59,22 +76,18 @@ const profileDetails = (body: EmployeeRequest) => ({
   start_date: body.startDate,
   notes: text(body.notes),
 });
-const validProfileDetails = (body: EmployeeRequest) =>
-  text(body.phone).length <= 32 &&
-  text(body.phone).replace(/\D/g, "").length >= 8 &&
-  validGender(body.gender) &&
-  dateAtMost(
-    body.dateOfBirth,
-    new Date(new Date().setUTCFullYear(new Date().getUTCFullYear() - 16)),
-  ) &&
-  text(body.nationalId).length <= 50 &&
-  text(body.address).length >= 4 && text(body.address).length <= 300 &&
-  text(body.jobTitle).length >= 2 && text(body.jobTitle).length <= 100 &&
-  dateAtMost(
-    body.startDate,
-    new Date(new Date().setUTCFullYear(new Date().getUTCFullYear() + 1)),
-  ) &&
-  text(body.notes).length <= 500;
+const validProfileDetails = (body: EmployeeRequest) => {
+  const now = new Date();
+  return text(body.phone).length <= 32 &&
+    text(body.phone).replace(/\D/g, "").length >= 8 &&
+    validGender(body.gender) &&
+    dateAtMost(body.dateOfBirth, addUtcYearsClamped(now, -16)) &&
+    text(body.nationalId).length <= 50 &&
+    text(body.address).length >= 4 && text(body.address).length <= 300 &&
+    text(body.jobTitle).length >= 2 && text(body.jobTitle).length <= 100 &&
+    dateAtMost(body.startDate, addUtcYearsClamped(now, 1)) &&
+    text(body.notes).length <= 500;
+};
 
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") {
@@ -187,7 +200,9 @@ Deno.serve(async (request) => {
     if (!employeeId) return json({ error: "Employee id is required" }, 400);
     const { data: target, error: targetError } = await admin
       .from("staff_profiles")
-      .select("id, email, avatar_path")
+      .select(
+        "id, full_name, email, role, is_active, phone, gender, date_of_birth, national_id, current_address, job_title, start_date, notes, avatar_path",
+      )
       .eq("id", employeeId)
       .maybeSingle();
     if (targetError) throw targetError;
@@ -214,22 +229,9 @@ Deno.serve(async (request) => {
           400,
         );
       }
-      const authChanges: {
-        email?: string;
-        password?: string;
-        user_metadata: Record<string, string>;
-      } = {
-        user_metadata: {
-          full_name: fullName,
-        },
-      };
-      if (email !== target.email) authChanges.email = email;
-      if (password) authChanges.password = password;
-      const { error: authUpdateError } = await admin.auth.admin.updateUserById(
-        employeeId,
-        authChanges,
-      );
-      if (authUpdateError) return json({ error: authUpdateError.message }, 400);
+      // Update staff_profiles first so DB constraints (e.g. duplicate national
+      // ID or email) reject before Auth credentials are mutated, and a failed
+      // Auth update can cleanly restore the exact previous profile snapshot.
       const { error: updateError } = await admin
         .from("staff_profiles")
         .update({
@@ -240,13 +242,54 @@ Deno.serve(async (request) => {
           ...profileDetails(body),
         })
         .eq("id", employeeId);
-      if (updateError?.code === "23505") {
-        return json(
-          { error: "Employee ID or national ID already exists" },
-          409,
-        );
+      if (updateError) {
+        if (updateError.code === "23505") {
+          return json(
+            { error: "Employee email, ID, or national ID already exists" },
+            409,
+          );
+        }
+        throw updateError;
       }
-      if (updateError) throw updateError;
+      const authChanges: {
+        email?: string;
+        email_confirm?: boolean;
+        password?: string;
+        user_metadata: Record<string, string>;
+      } = {
+        user_metadata: {
+          full_name: fullName,
+        },
+      };
+      if (email !== target.email) {
+        authChanges.email = email;
+        authChanges.email_confirm = true;
+      }
+      if (password) authChanges.password = password;
+      const { error: authUpdateError } = await admin.auth.admin.updateUserById(
+        employeeId,
+        authChanges,
+      );
+      if (authUpdateError) {
+        await admin
+          .from("staff_profiles")
+          .update({
+            full_name: target.full_name,
+            email: target.email,
+            role: target.role,
+            is_active: target.is_active,
+            phone: target.phone,
+            gender: target.gender,
+            date_of_birth: target.date_of_birth,
+            national_id: target.national_id,
+            current_address: target.current_address,
+            job_title: target.job_title,
+            start_date: target.start_date,
+            notes: target.notes,
+          })
+          .eq("id", employeeId);
+        return json({ error: authUpdateError.message }, 400);
+      }
       await admin.from("staff_audit_events").insert({
         staff_id: caller.id,
         action: "update_employee",
@@ -277,10 +320,10 @@ Deno.serve(async (request) => {
           head: true,
         }).eq("staff_id", employeeId),
       ]);
-      const hasHistory = references.some((result) =>
-        result.error || (result.count ?? 0) > 0
-      );
-      if (hasHistory) {
+      const referenceError = references.find((result) => result.error)?.error;
+      if (referenceError) throw referenceError;
+      const hasHistory = references.some((result) => (result.count ?? 0) > 0);
+      const deactivateForHistory = async () => {
         const { error } = await admin.from("staff_profiles").update({
           is_active: false,
         }).eq("id", employeeId);
@@ -293,22 +336,35 @@ Deno.serve(async (request) => {
           details: { reason: "Business history must be preserved" },
         });
         return json({ employeeId, deactivated: true });
+      };
+      if (hasHistory) {
+        return await deactivateForHistory();
       }
 
+      const { error: deleteError } = await admin.auth.admin.deleteUser(
+        employeeId,
+      );
+      if (deleteError) {
+        const message = deleteError.message.toLowerCase();
+        if (
+          message.includes("foreign key") ||
+          message.includes("violates") ||
+          message.includes("database error deleting user")
+        ) {
+          return await deactivateForHistory();
+        }
+        throw deleteError;
+      }
       await admin.from("staff_audit_events").insert({
         staff_id: caller.id,
         action: "delete_employee",
         entity_type: "staff_profile",
         entity_id: employeeId,
       });
-      const { error: deleteError } = await admin.auth.admin.deleteUser(
-        employeeId,
-      );
-      if (deleteError) throw deleteError;
       if (target.avatar_path) {
         await admin.storage.from("staff-avatars").remove([
           target.avatar_path,
-        ]);
+        ]).catch(() => {});
       }
       return json({ employeeId, deleted: true });
     }
@@ -316,7 +372,7 @@ Deno.serve(async (request) => {
     return json({ error: "Unsupported action" }, 400);
   } catch (error) {
     return json({
-      error: error instanceof Error ? error.message : "Unexpected error",
+      error: errorMessage(error),
     }, 500);
   }
 });

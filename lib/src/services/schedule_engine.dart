@@ -31,7 +31,7 @@ abstract final class ScheduleEngine {
         'Principal, term, or interest rate is outside the supported range.',
       );
     }
-    final regularPrincipal = roundMoney(principal / term, currency);
+    final regularPrincipal = _divideMoney(principal, term, currency);
     final interest = _interestPerInstallment(
       principal,
       periodicRatePercent,
@@ -64,6 +64,20 @@ abstract final class ScheduleEngine {
         remainingPrincipal: scheduledRemaining,
       );
     });
+  }
+
+  static double _divideMoney(
+    double principal,
+    int term,
+    LoanCurrency currency,
+  ) {
+    final principalUnits = BigInt.parse(
+      principal.toStringAsFixed(currency.decimals).replaceFirst('.', ''),
+    );
+    final divisor = BigInt.from(term);
+    final units =
+        (principalUnits * BigInt.two + divisor) ~/ (divisor * BigInt.two);
+    return units.toDouble() / (currency == LoanCurrency.usd ? 100 : 1);
   }
 
   static double _interestPerInstallment(
@@ -105,8 +119,8 @@ abstract final class ScheduleEngine {
       RepaymentFrequency.monthly => _addMonths(start, period),
     };
     return switch (date.weekday) {
-      DateTime.saturday => date.add(const Duration(days: 2)),
-      DateTime.sunday => date.add(const Duration(days: 1)),
+      DateTime.saturday => DateTime(date.year, date.month, date.day + 2),
+      DateTime.sunday => DateTime(date.year, date.month, date.day + 1),
       _ => date,
     };
   }
@@ -134,9 +148,27 @@ abstract final class ScheduleEngine {
     required DateTime paidAt,
   }) {
     var remaining = roundMoney(amount, currency);
-    for (final item
-        in installments..sort((a, b) => a.dueDate.compareTo(b.dueDate))) {
+    if (remaining <= 0) {
+      throw ArgumentError.value(amount, 'amount', 'Payment must be positive.');
+    }
+    final ordered = installments.toList()
+      ..sort((a, b) {
+        final byDate = a.dueDate.compareTo(b.dueDate);
+        return byDate != 0 ? byDate : a.number.compareTo(b.number);
+      });
+    final totalBalance = roundMoney(
+      ordered.fold<double>(
+        0,
+        (sum, item) => item.isPaid ? sum : sum + item.balance,
+      ),
+      currency,
+    );
+    if (remaining > totalBalance + 0.00001) {
+      throw StateError('Payment exceeds the loan balance.');
+    }
+    for (final item in ordered) {
       if (remaining <= 0) break;
+      if (item.isPaid) continue;
       final interest = math.min(
         remaining,
         roundMoney(item.interestDue - item.interestPaid, currency),
@@ -149,7 +181,9 @@ abstract final class ScheduleEngine {
       );
       item.principalPaid = roundMoney(item.principalPaid + principal, currency);
       remaining = roundMoney(remaining - principal, currency);
-      if (item.isPaid) item.fullyPaidAt = paidAt;
+      if (item.isPaid && item.fullyPaidAt == null) {
+        item.fullyPaidAt = paidAt;
+      }
     }
     if (remaining > 0) throw StateError('Payment exceeds the loan balance.');
   }

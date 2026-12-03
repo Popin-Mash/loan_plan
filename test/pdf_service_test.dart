@@ -62,4 +62,39 @@ void main() {
       );
     },
   );
+
+  test('renders a saved loan application as a one-page Khmer PDF', () async {
+    final customer = CustomerEntity(
+      id: 'saved-borrower',
+      fullName: 'សុខ ស្រីនាង',
+      gender: 'Female',
+      dateOfBirth: DateTime(1994, 7, 16),
+      placeOfBirth: 'ភ្នំពេញ',
+      address: 'សង្កាត់ទឹកថ្លា ខណ្ឌសែនសុខ រាជធានីភ្នំពេញ',
+      phone: '012 345 678',
+      latitude: 11.5564,
+      longitude: 104.9282,
+      officerId: 'demo-officer',
+    );
+
+    final bytes = await PdfService.customerRegistration(
+      customer,
+      generatedAt: DateTime(2026, 12, 2, 10, 30),
+      status: ApplicationStatus.submitted,
+    );
+    final pdf = latin1.decode(bytes);
+
+    expect(pdf, startsWith('%PDF-'));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(1));
+    expect(
+      RegExp(r'/Subtype\s*/Image\b').allMatches(pdf).length,
+      greaterThan(8),
+    );
+    expect(pdf, contains('Saved loan application form'));
+    final title = 'SUBMITTED - Loan application';
+    final utf16Title = title.codeUnits
+        .map((code) => '\u0000${String.fromCharCode(code)}')
+        .join();
+    expect(pdf.contains(utf16Title), isTrue);
+  });
 }

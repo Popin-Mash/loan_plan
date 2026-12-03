@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'src/app.dart';
@@ -14,7 +13,6 @@ import 'src/services/auth_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = true;
   await dotenv.load(fileName: '.env', isOptional: true);
 
   if (!AppConfig.hasSupabase) {
@@ -30,7 +28,7 @@ Future<void> main() async {
   Get.put(AuthService(), permanent: true);
   Get.put<LoanRepository>(SupabaseLoanRepository(), permanent: true);
   Get.put<StaffRepository>(SupabaseStaffRepository(), permanent: true);
-  runApp(const LoanPlanApp());
+  runApp(const CashLoanApp());
 }
 
 class _InvalidDatabaseConfiguration extends StatelessWidget {

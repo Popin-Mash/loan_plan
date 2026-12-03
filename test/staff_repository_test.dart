@@ -1,9 +1,72 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loan_plan/src/data/demo_staff_repository.dart';
 import 'package:loan_plan/src/data/staff_repository.dart';
+import 'package:loan_plan/src/data/supabase_staff_repository.dart';
 import 'package:loan_plan/src/models/entities.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  test(
+    'audit query reads all pages with numeric IDs and staff details',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final client = SupabaseClient(
+        'http://127.0.0.1:${server.port}',
+        'test-key',
+      );
+      addTearDown(() async {
+        await client.dispose();
+        await server.close(force: true);
+      });
+      final requests = <Uri>[];
+      server.listen((request) async {
+        requests.add(request.uri);
+        final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
+        request.response
+          ..headers.contentType = ContentType.json
+          ..headers.set('content-range', '$offset-$offset/2')
+          ..write(
+            jsonEncode([
+              {
+                'id': 2 - offset,
+                'action': offset == 0 ? 'update_employee' : 'record_payment',
+                'entity_type': offset == 0 ? 'staff_profile' : 'loan_payment',
+                'created_at': '2026-12-02T10:00:00Z',
+                'actor': {
+                  'full_name': 'Sample user',
+                  'email': 'sample@example.test',
+                },
+                'details': {'email': 'employee@example.test'},
+              },
+            ]),
+          );
+        await request.response.close();
+      });
+
+      final events = await SupabaseStaffRepository(
+        client: client,
+      ).auditEvents();
+      expect(events.map((event) => event.action), [
+        'update_employee',
+        'record_payment',
+      ]);
+      expect(events.first.actor, 'Sample user');
+      expect(events.first.details['email'], 'employee@example.test');
+      expect(
+        requests.map((uri) => uri.path),
+        everyElement('/rest/v1/staff_audit_events'),
+      );
+      expect(
+        requests.first.queryParameters['order'],
+        'created_at.desc.nullslast,id.desc.nullslast',
+      );
+      expect(requests.map((uri) => uri.queryParameters['offset']), ['0', '1']);
+    },
+  );
+
   test(
     'manager can create, change role, deactivate, and delete staff',
     () async {

@@ -4,15 +4,19 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart'
     show TextPainter, TextSpan, TextStyle, TextWidthBasis;
 import 'package:flutter/services.dart' show FontLoader, rootBundle;
+import 'package:image/image.dart' as image;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/entities.dart';
+import '../features/applications/models/registration_pdf_details.dart';
 import '../widgets/common.dart';
 
+part 'registration_pdf_layout.dart';
+
 abstract final class PdfService {
-  static const _fontFamily = 'LoanPlanPdfKantumruy';
+  static const _fontFamily = 'CashLoanPdfKantumruy';
   static const _margin = 28.0;
   static final _khmerScript = RegExp(r'[\u1780-\u17ff\u19e0-\u19ff]');
   static Future<({ByteData regular, ByteData bold})>? _fonts;
@@ -73,7 +77,7 @@ abstract final class PdfService {
     final date = DateFormat(khmer ? 'dd/MM/yyyy' : 'dd MMM yyyy', 'en_US');
     final document = pw.Document(
       title: '$title ${loan.reference}',
-      author: 'Loan Plan',
+      author: 'Cash Loan',
     );
     document.addPage(
       pw.MultiPage(
@@ -95,6 +99,14 @@ abstract final class PdfService {
         build: (_) => [
           pw.TableHelper.fromTextArray(
             headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+            cellPadding: const pw.EdgeInsets.symmetric(
+              horizontal: 7,
+              vertical: 3,
+            ),
+            headerPadding: const pw.EdgeInsets.symmetric(
+              horizontal: 7,
+              vertical: 4,
+            ),
             cellStyle: const pw.TextStyle(fontSize: 10),
             cellAlignment: pw.Alignment.centerRight,
             cellAlignments: const {
@@ -134,6 +146,18 @@ abstract final class PdfService {
     return document.save();
   }
 
+  static Future<Uint8List> customerRegistration(
+    CustomerEntity customer, {
+    RegistrationPdfDetails details = const RegistrationPdfDetails(),
+    DateTime? generatedAt,
+    ApplicationStatus status = ApplicationStatus.draft,
+  }) => _RegistrationPdfLayout(
+    customer,
+    details,
+    generatedAt ?? DateTime.now(),
+    status: status,
+  ).build();
+
   static Future<({ByteData regular, ByteData bold})> _loadFonts() async {
     try {
       final regular = await rootBundle.load(
@@ -159,9 +183,12 @@ abstract final class PdfService {
   }) async {
     final weight = bold ? pw.FontWeight.bold : pw.FontWeight.normal;
     if (!_khmerScript.hasMatch(text)) {
-      return pw.Text(
-        text,
-        style: pw.TextStyle(fontSize: size, fontWeight: weight),
+      return pw.ConstrainedBox(
+        constraints: pw.BoxConstraints(maxWidth: maxWidth),
+        child: pw.Text(
+          text,
+          style: pw.TextStyle(fontSize: size, fontWeight: weight),
+        ),
       );
     }
 

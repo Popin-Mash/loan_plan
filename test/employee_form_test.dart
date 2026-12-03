@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:loan_plan/src/models/entities.dart';
-import 'package:loan_plan/src/pages/employee_form_page.dart';
+import 'package:loan_plan/src/features/staff/pages/employee_form_page.dart';
 import 'package:loan_plan/src/theme/app_theme.dart';
 
 void main() {

@@ -7,7 +7,7 @@ import 'package:loan_plan/src/controllers/locale_controller.dart';
 import 'package:loan_plan/src/data/demo_loan_repository.dart';
 import 'package:loan_plan/src/data/loan_repository.dart';
 import 'package:loan_plan/src/models/entities.dart';
-import 'package:loan_plan/src/pages/home_page.dart';
+import 'package:loan_plan/src/features/home/pages/home_page.dart';
 import 'package:loan_plan/src/services/auth_service.dart';
 import 'package:loan_plan/src/translations/app_translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -114,10 +114,27 @@ void main() {
     expect(controller.currencyFilter.value, LoanCurrency.khr);
     expect(
       tester.getTopLeft(find.text('Total disbursed')).dy,
-      lessThan(tester.getTopLeft(find.text('Outstanding principal')).dy),
+      closeTo(tester.getTopLeft(find.text('Outstanding principal')).dy, 1),
     );
-    expect(find.text('KHR · Cambodian riel'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Total disbursed')).dx,
+      lessThan(tester.getTopLeft(find.text('Outstanding principal')).dx),
+    );
     expect(controller.currencyFilter.value, LoanCurrency.khr);
+    await tester.scrollUntilVisible(
+      find.text('Find customer'),
+      180,
+      scrollable: find.descendant(
+        of: find.byKey(const PageStorageKey('dashboard-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    final findCustomer = find.text('Find customer');
+    await Scrollable.ensureVisible(tester.element(findCustomer), alignment: .6);
+    await tester.pumpAndSettle();
+    await tester.tap(findCustomer.hitTestable());
+    await tester.pumpAndSettle();
+    expect(controller.selectedTab.value, 2);
     expect(tester.takeException(), isNull);
   });
 

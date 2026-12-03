@@ -45,10 +45,34 @@ class DemoStaffRepository implements StaffRepository {
 
   static const _uuid = Uuid();
   final _members = <StaffMemberEntity>[];
+  final _events = <StaffAuditEvent>[];
   int _nextEmployeeNumber = 3;
 
   @override
   Future<List<StaffMemberEntity>> list() async => List.unmodifiable(_members);
+
+  @override
+  Future<List<StaffAuditEvent>> auditEvents() async =>
+      List.unmodifiable(_events);
+
+  void _record(String action, StaffMemberEntity member) {
+    final actor = _members.first;
+    _events.insert(
+      0,
+      StaffAuditEvent(
+        action: action,
+        entityType: 'staff_profile',
+        actor: actor.fullName,
+        actorEmail: actor.email,
+        createdAt: DateTime.now(),
+        details: {
+          'role': member.role.name,
+          'email': member.email,
+          'is_active': member.isActive,
+        },
+      ),
+    );
+  }
 
   @override
   Future<void> create(NewStaffMember member) async {
@@ -87,6 +111,7 @@ class DemoStaffRepository implements StaffRepository {
         avatarBytes: member.avatarBytes,
       ),
     );
+    _record('create_employee', _members.last);
   }
 
   @override
@@ -122,6 +147,7 @@ class DemoStaffRepository implements StaffRepository {
           ? null
           : changes.avatarBytes ?? old.avatarBytes,
     );
+    _record('update_employee', _members[index]);
   }
 
   @override
@@ -129,6 +155,9 @@ class DemoStaffRepository implements StaffRepository {
     if (id == 'demo-manager') {
       throw StateError('Managers cannot delete their own account.');
     }
-    _members.removeWhere((item) => item.id == id);
+    final index = _members.indexWhere((item) => item.id == id);
+    if (index >= 0) {
+      _record('delete_employee', _members.removeAt(index));
+    }
   }
 }

@@ -10,6 +10,7 @@ import '../controllers/home_controller.dart';
 import '../controllers/locale_controller.dart';
 import '../models/entities.dart';
 import '../theme/app_theme.dart';
+import 'common.dart';
 
 String workflowText(String en, String km) =>
     Get.locale?.languageCode == 'km' ? km : en;
@@ -51,6 +52,13 @@ class WorkflowScaffold extends StatelessWidget {
     'Collections',
     'More',
   ];
+  static const _mobileLabelsKm = [
+    'ទំព័រដើម',
+    'ឥណទាន',
+    'អតិថិជន',
+    'ប្រមូលប្រាក់',
+    'ច្រើនទៀត',
+  ];
   static const _assets = ['home', 'loans', 'customers', 'collections', 'more'];
   static const _glyphs = [
     Icons.home_outlined,
@@ -61,18 +69,21 @@ class WorkflowScaffold extends StatelessWidget {
     Icons.check,
   ];
 
-  void _select(int index) {
+  void _select(BuildContext context, int index) {
     if (onSelect != null) {
       onSelect!(index);
       return;
     }
+    final route = ModalRoute.of(context);
+    if (route != null && route.popDisposition == RoutePopDisposition.doNotPop) {
+      return;
+    }
+    final home = HomeController.ensure();
     final target =
-        index == 5 &&
-            Get.find<HomeController>().auth.currentUser.value?.role !=
-                StaffRole.manager
+        index == 5 && home.auth.currentUser.value?.role != StaffRole.manager
         ? 1
         : index;
-    Get.find<HomeController>().selectedTab.value = target;
+    home.selectedTab.value = target;
     Get.until((route) => route.settings.name == '/home' || route.isFirst);
   }
 
@@ -96,32 +107,37 @@ class WorkflowScaffold extends StatelessWidget {
         child: FocusTraversalGroup(
           child: ListView(
             primary: false,
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+            padding: const EdgeInsets.fromLTRB(14, 20, 14, 20),
             children: [
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: AppLogo(size: 40),
+              ),
+              const SizedBox(height: 12),
               const Text(
-                'សុខា / SOKHA',
+                'Cash Loan',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: 22,
+                  fontSize: 20,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: 16),
-              const Text(
-                'MICROFINANCE',
-                style: TextStyle(color: Colors.white, fontSize: 11),
+              const SizedBox(height: 4),
+              Text(
+                workflowText('LOAN OPERATIONS', 'ប្រតិបត្តិការឥណទាន'),
+                style: const TextStyle(color: Colors.white, fontSize: 11),
               ),
-              const SizedBox(height: 48),
+              const SizedBox(height: 36),
               for (final index in _order)
                 if (index != 5 || manager)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 13),
+                    padding: const EdgeInsets.only(bottom: 10),
                     child: Semantics(
                       selected: selected == index,
                       child: TextButton.icon(
                         onPressed: () {
                           if (!desktop) Scaffold.of(context).closeDrawer();
-                          _select(index);
+                          _select(context, index);
                         },
                         style:
                             TextButton.styleFrom(
@@ -132,11 +148,12 @@ class WorkflowScaffold extends StatelessWidget {
                                   : null,
                               minimumSize: const Size(48, 48),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
+                                horizontal: 10,
                                 vertical: 8,
                               ),
                               textStyle: TextStyle(
-                                fontSize: 14,
+                                fontFamily: 'KantumruyPro',
+                                fontSize: 13,
                                 fontWeight: selected == index
                                     ? FontWeight.w700
                                     : FontWeight.w400,
@@ -150,8 +167,12 @@ class WorkflowScaffold extends StatelessWidget {
                                 ),
                               ),
                             ),
-                        icon: Icon(_glyphs[index], size: 14),
-                        label: Text(_label(index)),
+                        icon: Icon(_glyphs[index], size: 15),
+                        label: Text(
+                          _label(index),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
@@ -165,9 +186,12 @@ class WorkflowScaffold extends StatelessWidget {
                           .startsWith('demo-') ==
                       true) ...[
                 const SizedBox(height: 16),
-                const Text(
-                  'DEMO WORKSPACE\nFictional records only',
-                  style: TextStyle(color: Colors.white, fontSize: 11),
+                Text(
+                  workflowText(
+                    'DEMO WORKSPACE\nFictional records only',
+                    'របៀបសាកល្បង\nទិន្នន័យគំរូប៉ុណ្ណោះ',
+                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
                 ),
               ],
             ],
@@ -181,6 +205,12 @@ class WorkflowScaffold extends StatelessWidget {
     final variant = active && index != 4 ? '_active' : '';
     return SvgPicture.asset(
       'assets/figma/${_assets[index]}$variant.svg',
+      colorFilter: index == 4
+          ? ColorFilter.mode(
+              active ? AppColors.teal : AppColors.muted,
+              BlendMode.srcIn,
+            )
+          : null,
       excludeFromSemantics: true,
     );
   }
@@ -190,26 +220,56 @@ class WorkflowScaffold extends StatelessWidget {
     final desktop = workflowDesktop(context);
     final width = MediaQuery.sizeOf(context).width;
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    final drawer = !desktop && (width < 380 || scale > 1.15);
+    final drawer =
+        !desktop && (width < (onSelect == null ? 380 : 340) || scale > 1.15);
     final tablet = !desktop && !drawer && width >= 680;
+    final canPop = Navigator.canPop(context);
+    final manager =
+        Get.isRegistered<HomeController>() &&
+        Get.find<HomeController>().auth.currentUser.value?.role ==
+            StaffRole.manager;
+    final tabletTabs = [
+      for (final index in _order)
+        if (index != 5 || manager) index,
+    ];
     final mobileIndex = _mobileOrder.indexOf(section == 5 ? 1 : section);
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: desktop
           ? null
           : AppBar(
-              automaticallyImplyLeading: drawer,
-              toolbarHeight: 76,
+              automaticallyImplyLeading: drawer || canPop,
+              leading: canPop ? const BackButton() : null,
+              toolbarHeight: onSelect != null && !tablet ? 58 : 76,
               backgroundColor: AppColors.navy,
               foregroundColor: Colors.white,
               systemOverlayStyle: SystemUiOverlayStyle.light,
-              title: const Text(
-                'សុខា / SOKHA',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (width >= 160) ...[
+                    const AppLogo(size: 30),
+                    const SizedBox(width: 10),
+                  ],
+                  const Flexible(
+                    child: Text(
+                      'Cash Loan',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              actions: const [_LocaleButton(light: true), SizedBox(width: 16)],
+              // The window can be briefly resized to a sliver (e.g. while
+              // returning from the camera or gallery after picking a profile
+              // photo). Drop the locale toggle rather than overflowing.
+              actions: width < 160
+                  ? null
+                  : const [_LocaleButton(light: true), SizedBox(width: 16)],
               bottom: tablet
                   ? PreferredSize(
                       preferredSize: const Size.fromHeight(58),
@@ -217,15 +277,20 @@ class WorkflowScaffold extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                         child: Row(
                           children: [
-                            for (final index in _mobileOrder)
+                            for (final index in tabletTabs)
                               Expanded(
                                 child: TextButton(
-                                  onPressed: () => _select(index),
+                                  onPressed: () => _select(context, index),
                                   style: TextButton.styleFrom(
                                     foregroundColor: Colors.white,
                                     backgroundColor: section == index
                                         ? AppColors.teal
                                         : null,
+                                    textStyle: const TextStyle(
+                                      fontFamily: 'KantumruyPro',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                   child: Text(
                                     _label(index),
@@ -240,7 +305,7 @@ class WorkflowScaffold extends StatelessWidget {
                     )
                   : null,
             ),
-      drawer: drawer
+      drawer: drawer && !canPop
           ? Drawer(
               child: SafeArea(child: Builder(builder: _side)),
             )
@@ -263,13 +328,17 @@ class WorkflowScaffold extends StatelessWidget {
           ? null
           : NavigationBar(
               selectedIndex: mobileIndex < 0 ? 0 : mobileIndex,
-              onDestinationSelected: (index) => _select(_mobileOrder[index]),
+              onDestinationSelected: (index) =>
+                  _select(context, _mobileOrder[index]),
               destinations: [
                 for (final index in _mobileOrder)
                   NavigationDestination(
                     icon: _navIcon(index),
                     selectedIcon: _navIcon(index, active: true),
-                    label: _mobileLabels[index],
+                    label: workflowText(
+                      _mobileLabels[index],
+                      _mobileLabelsKm[index],
+                    ),
                   ),
               ],
             ),
@@ -288,9 +357,13 @@ class _LocaleButton extends StatelessWidget {
         : null,
     style: TextButton.styleFrom(
       foregroundColor: light ? Colors.white : AppColors.ink,
-      textStyle: const TextStyle(fontSize: 12),
+      textStyle: const TextStyle(
+        fontFamily: 'KantumruyPro',
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+      ),
     ),
-    child: Text(light ? workflowText('ខ្មែរ', 'EN') : 'ខ្មែរ ▾  |  EN'),
+    child: Text(light ? workflowText('ខ្មែរ', 'EN') : 'ខ្មែរ  |  EN'),
   );
 }
 
@@ -320,9 +393,17 @@ class WorkflowHeader extends StatelessWidget {
         if (desktop)
           Row(
             children: [
+              if (Navigator.canPop(context)) ...[
+                IconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back, size: 20),
+                ),
+                const SizedBox(width: 4),
+              ],
               Expanded(
                 child: Text(
-                  'ការគ្រប់គ្រងឥណទាន / $caption',
+                  '${workflowText('Loan workspace', 'ការគ្រប់គ្រងឥណទាន')} / $caption',
                   style: const TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
               ),
@@ -379,31 +460,42 @@ class WorkflowPage extends StatelessWidget {
     required this.caption,
     required this.children,
     this.subtitle,
+    this.footer,
   });
   final int section;
   final String title;
   final String caption;
   final String? subtitle;
+  final Widget? footer;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final desktop = workflowDesktop(context);
+    final content = ListView(
+      padding: EdgeInsets.fromLTRB(
+        desktop ? 32 : 16,
+        desktop ? 16 : 16,
+        desktop ? 32 : 16,
+        32,
+      ),
+      children: [
+        WorkflowHeader(title: title, caption: caption, subtitle: subtitle),
+        const SizedBox(height: 16),
+        ...children,
+      ],
+    );
     return WorkflowScaffold(
       section: section,
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          desktop ? 32 : 16,
-          desktop ? 16 : 16,
-          desktop ? 32 : 16,
-          32,
-        ),
-        children: [
-          WorkflowHeader(title: title, caption: caption, subtitle: subtitle),
-          const SizedBox(height: 16),
-          ...children,
-        ],
-      ),
+      body: footer == null
+          ? content
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: content),
+                footer!,
+              ],
+            ),
     );
   }
 }
@@ -587,6 +679,9 @@ class WorkflowButton extends StatelessWidget {
       minimumSize: Size(width, 48),
       backgroundColor: color ?? (primary ? AppColors.teal : Colors.white),
       foregroundColor: primary || color != null ? Colors.white : AppColors.ink,
+      side: !primary && color == null
+          ? const BorderSide(color: AppColors.line)
+          : null,
     ),
     onPressed: onPressed,
     child: Text(label, textAlign: TextAlign.center),

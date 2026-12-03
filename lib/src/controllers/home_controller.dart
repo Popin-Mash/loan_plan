@@ -1,11 +1,18 @@
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 
+import '../config/app_config.dart';
 import '../data/loan_repository.dart';
 import '../models/entities.dart';
+import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
+import '../services/error_messages.dart';
+import '../widgets/workflow.dart';
 
 class HomeController extends GetxController {
+  static HomeController ensure() => Get.isRegistered<HomeController>()
+      ? Get.find<HomeController>()
+      : Get.put(HomeController());
   final repository = Get.find<LoanRepository>();
   final auth = AuthService.instance;
   final selectedTab = 0.obs;
@@ -21,6 +28,7 @@ class HomeController extends GetxController {
   final startDate = DateTime(DateTime.now().year, DateTime.now().month, 1).obs;
   final endDate = DateTime.now().obs;
   final serverTotals = Rxn<DashboardTotals>();
+  var _dashboardRequestId = 0;
 
   @override
   void onInit() {
@@ -31,14 +39,34 @@ class HomeController extends GetxController {
       startDate,
       endDate,
     ], (_) => _loadServerTotals());
-    load();
+    if (!AppConfig.hasSupabase || auth.hasSession) {
+      load();
+    }
+  }
+
+  void reset() {
+    _dashboardRequestId++;
+    selectedTab.value = 0;
+    loading.value = false;
+    error.value = null;
+    customers.clear();
+    products.clear();
+    applications.clear();
+    loans.clear();
+    payments.clear();
+    serverTotals.value = null;
+  }
+
+  void setPeriod(DateTime from, DateTime through) {
+    startDate.value = from;
+    endDate.value = through;
   }
 
   Future<void> load() async {
     loading.value = true;
     error.value = null;
     try {
-      if (auth.currentUser.value == null) await auth.restoreProfile();
+      await auth.restoreProfile();
       final values = await Future.wait([
         repository.customers(),
         repository.products(),
@@ -52,8 +80,12 @@ class HomeController extends GetxController {
       loans.assignAll(values[3] as List<LoanEntity>);
       payments.assignAll(values[4] as List<LoanPaymentEntity>);
       await _loadServerTotals();
+    } on StaffAccessException catch (exception) {
+      if (!isClosed) {
+        Get.offAllNamed<void>(AppRoutes.login, arguments: exception);
+      }
     } catch (exception) {
-      error.value = exception.toString();
+      error.value = friendlyErrorMessage(exception);
     } finally {
       loading.value = false;
     }
@@ -90,8 +122,12 @@ class HomeController extends GetxController {
       }
       if (!date.isAfter(report)) {
         final principalPaid = loan.installments.fold<double>(0, (sum, item) {
-          if (item.fullyPaidAt == null ||
-              !item.fullyPaidAt!.isAfter(report.add(const Duration(days: 1)))) {
+          final paidAt = item.fullyPaidAt;
+          if (paidAt == null) {
+            return sum + item.principalPaid;
+          }
+          final paidDay = DateTime(paidAt.year, paidAt.month, paidAt.day);
+          if (!paidDay.isAfter(report)) {
             return sum + item.principalPaid;
           }
           return sum;
@@ -134,15 +170,21 @@ class HomeController extends GetxController {
   }
 
   Future<void> _loadServerTotals() async {
+    final requestId = ++_dashboardRequestId;
     try {
-      serverTotals.value = await repository.dashboard(
+      final result = await repository.dashboard(
         from: startDate.value,
         reportDate: endDate.value,
         frequency: frequencyFilter.value,
         currency: currencyFilter.value,
       );
+      if (requestId == _dashboardRequestId) {
+        serverTotals.value = result;
+      }
     } catch (_) {
-      serverTotals.value = null;
+      if (requestId == _dashboardRequestId) {
+        serverTotals.value = null;
+      }
     }
   }
 
@@ -184,8 +226,8 @@ class HomeController extends GetxController {
       await load();
     } catch (exception) {
       Get.snackbar(
-        'Error',
-        exception.toString(),
+        workflowText('Error', 'មានបញ្ហា'),
+        friendlyErrorMessage(exception),
         snackPosition: SnackPosition.BOTTOM,
       );
     } finally {
